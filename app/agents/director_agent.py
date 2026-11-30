@@ -73,7 +73,9 @@ class DirectorAgent:
             style_id=design_style or "pixar_3d",
             custom_character=custom_character,
             custom_environment=custom_environment,
-            custom_design_prompt=custom_design_prompt
+            custom_design_prompt=custom_design_prompt,
+            character_profiles=script_output.get("character_profiles"),
+            primary_setting=script_output.get("primary_setting")
         )
 
         # Preserve estimated_duration, concept_summary, source_reference

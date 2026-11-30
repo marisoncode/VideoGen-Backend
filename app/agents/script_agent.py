@@ -112,6 +112,8 @@ class ScriptAgent:
             return {
                 "title": groq_result.get("title", title),
                 "introduction": groq_result.get("introduction", ""),
+                "character_profiles": groq_result.get("character_profiles", {}),
+                "primary_setting": groq_result.get("primary_setting", ""),
                 "target_duration": target_duration,
                 "target_audience": audience_label,
                 "estimated_total_duration": total_est,
@@ -178,12 +180,12 @@ class ScriptAgent:
             return scenes
 
         camera_angles = [
-            "wide establishing shot showing complete connected characters in the environment",
-            "medium-wide eye-level shot with complete upper bodies and faces clearly visible",
+            "wide establishing shot showing complete fully clothed characters in the environment",
+            "medium-wide eye-level shot showing fully clothed characters from head to knees with faces clearly visible",
             "warm cinematic full-scene framing with soft natural depth of field",
-            "gentle three-quarter medium shot showing complete intact figures and props",
+            "gentle three-quarter medium shot showing complete intact figures, outfits, and props",
             "balanced eye-level widescreen shot capturing all characters naturally",
-            "crisp medium-wide framing with complete connected human anatomy"
+            "crisp medium-wide framing with complete connected human anatomy and full attire"
         ]
 
         print(f"[ScriptAgent] Pacing check: LLM returned {len(scenes)} scenes for {target_duration}s. Expanding to {min_scenes} visual beats...")
@@ -298,9 +300,20 @@ MANDATORY PEDAGOGICAL SPECIFICATIONS:
     - Each scene's 'narration' MUST strictly match its 'visual_action':
       * Presenter Scene: 'narration' is ONLY the greeting/intro or closing/outro; 'visual_action' shows ONLY the presenter in the studio.
       * Character/Demo Scene: 'narration' is the voiceover explaining the characters' activity (or character dialogue); 'visual_action' shows ONLY those characters (e.g. mother and baby together) doing that exact activity.
-  * COMPLETE INTACT HUMAN ANATOMY (NO SPLIT OR CROPPED BODIES):
-    - ALWAYS describe humans in a "medium-wide shot" or "full upper-body shot" showing complete, connected heads, necks, torsos, and arms in one single unified scene.
+  * COMPLETE INTACT HUMAN ANATOMY & FULL CLOTHING (NO SPLIT OR UNDRESSED BODIES):
+    - ALWAYS describe humans in a "medium-wide shot", "wide establishing shot", or "three-quarter length shot" showing the FULLY CLOTHED character from head to knees with complete, connected head, neck, arms, and full garments in one single unified scene.
+    - STRICTLY FORBIDDEN PHRASES in visual_action: NEVER write "upper body", "upper-body", or "torso" (these cause AI image models to generate shirtless or undressed characters!). Always state the exact full outfit (shirt/kurta/vest/pants/saree/shoes) in every scene!
     - NEVER ask for extreme macro close-ups of isolated body parts (e.g. "close-up of hands", "close-up of feet"), split panels, or cropped silhouettes, as diffusion models will split or deform human bodies!
+  * MANDATORY CHARACTER, DRESS & SETTING CONSISTENCY BIBLE (CRITICAL):
+    - AI image generators render EACH scene independently from scratch. If you do not repeat the exact face, clothing, props, and location in every scene, the character will morph into a completely different person in different clothes and a different location!
+    - Therefore, you MUST define:
+      1. `character_profiles`: A dictionary mapping EVERY recurring character or animal group (e.g. "Hat Seller", "Monkeys") to a FIXED, concrete visual identity: exact age, gender, skin tone, facial features, hair/beard, exact head-to-toe clothing with specific colors/fabrics (e.g. "fully clothed in a cream cotton kurta shirt, brown buttoned vest, beige dhoti pants, and brown leather sandals, wearing a bright red cap"), and signature prop (e.g. "large woven bamboo basket overflowing with colorful red, blue, and yellow caps").
+      2. `primary_setting`: The exact fixed main environment from the prompt (e.g. "lush sunlit Indian forest dirt trail bordered by tall banyan and teak trees, dappled golden sunlight, leafy green canopy and mossy rocks"). If the story takes place in a forest, EVERY scene in that forest must stay in that exact forest setting — NEVER switch a forest traveler into a village street, market, or random town!
+    - In EVERY scene's `visual_action`, you MUST write a richly detailed, self-contained visual prompt containing ALL FOUR elements:
+      1. Camera shot framing (e.g. "Medium-wide shot", "Low-angle wide shot" — NEVER "upper-body" or "torso"),
+      2. Each visible character's EXACT appearance AND EXACT full outfit/dress copied consistently from `character_profiles` (never change a hat seller into a basket seller, never omit their clothes),
+      3. The character's EXACT physical activity, pose, facial expression, and props in this scene,
+      4. The EXACT environment/setting matching `setting_location` / `primary_setting`, including lighting and background details.
   * CHARACTER CAST INTEGRITY: When a story introduces key characters (e.g. an elderly grandmother making food, a crow, a jackal), the opening scenes MUST visibly feature those characters with complete connected posture.
   * NO ANIMAL CHIMERAS / HYBRIDS: AI image generators easily blend features if two different animals are described in the same close-up (e.g. creating a crow with a jackal head or body). To prevent this, prefer shot-reverse-shot cinematography:
     - Dedicated Scene A: Focus solely on the golden jackal on the forest floor looking upward.
@@ -322,6 +335,10 @@ Output JSON strictly adhering to this schema (You MUST generate at least {min_sc
 {{
   "title": "Engaging Lesson Title",
   "introduction": "1-2 sentence hook introducing the topic to students",
+  "character_profiles": {{
+    "Main Character Name": "Fixed age, gender, face, hair/beard, exact head-to-toe clothing with colors, and signature props"
+  }},
+  "primary_setting": "Fixed detailed main environment/location description consistent across the story",
   "target_duration": {target_duration},
   "estimated_total_duration": {target_duration},
   "target_audience": "{target_audience}",
@@ -334,7 +351,9 @@ Output JSON strictly adhering to this schema (You MUST generate at least {min_sc
       "concept_summary": "Core concept introduced",
       "source_reference": "Page/chapter reference if available",
       "estimated_duration": {avg_scene_dur},
-      "visual_action": "Photorealistic 16:9 cinematic educational visual action, clean without any text",
+      "characters_present": ["Main Character Name"],
+      "setting_location": "Exact consistent location for this scene",
+      "visual_action": "Detailed self-contained 16:9 visual prompt: camera shot framing, exact character appearance and full outfit from character_profiles, exact character activity/pose/props, and exact setting/lighting, clean without any text",
       "facial_motion": "Expressive character emotion, warm smile, natural eye blinking"
     }},
     {{

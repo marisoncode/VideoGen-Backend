@@ -55,15 +55,20 @@ class DesignAgent:
         style_id: str = "pixar_3d",
         custom_character: Optional[str] = None,
         custom_environment: Optional[str] = None,
-        custom_design_prompt: Optional[str] = None
+        custom_design_prompt: Optional[str] = None,
+        character_profiles: Optional[Dict[str, str]] = None,
+        primary_setting: Optional[str] = None
     ) -> List[Dict[str, Any]]:
         """
         Takes raw scenes from ScriptAgent and crafts contextually accurate visual prompts,
         motion prompts, and camera movements conforming to the script's actual topic.
+        Enforces character appearance, clothing/dress, and setting consistency across all scenes.
         Default style is 3D Pixar Animation.
         """
         style = self.STYLE_PRESETS.get(style_id, self.STYLE_PRESETS["pixar_3d"])
         auto_motions = ["zoom_in", "pan_right", "zoom_out", "pan_left"]
+        profiles = character_profiles or {}
+        base_setting = (primary_setting or "").strip()
 
         designed_scenes = []
         for idx, s in enumerate(scenes):
@@ -87,7 +92,6 @@ class DesignAgent:
             if not re.search(r'\b(student|students|teacher|professor|school|classroom)\b', narration, re.IGNORECASE):
                 g_act = re.sub(r'\b(highlighting\s+student\s+exploration|student\s+exploration|student|students|classroom|school)\b', '', g_act, flags=re.IGNORECASE).strip().strip(', ')
 
-            cleaned_narr = self._clean_script_text(narration)
             # Ensure the action has concrete story subjects, not just empty camera movement words
             camera_movement_only = any(p in g_act.lower() for p in ["core visual concept", "educational demonstration", "visual concept", "student exploration"]) or len(g_act.split()) < 4
 
@@ -98,11 +102,47 @@ class DesignAgent:
 
             action_clarified = self._disambiguate_and_clarify_visual(action_raw, narration=narration)
 
+            # Enforce locked character appearance & outfit consistency from character_profiles
+            locked_chars = []
+            if not (custom_character and custom_character.strip()) and profiles:
+                present_names = s.get("characters_present") or []
+                matched_names = []
+                for cname in present_names:
+                    for pkey, pdesc in profiles.items():
+                        if pkey.lower() == str(cname).lower() or str(cname).lower() in pkey.lower():
+                            if pkey not in matched_names:
+                                matched_names.append(pkey)
+                if not matched_names:
+                    combined_scene_txt = f"{action_clarified} {narration}".lower()
+                    for pkey in profiles:
+                        if pkey.lower() in combined_scene_txt:
+                            matched_names.append(pkey)
+                for mkey in matched_names:
+                    pdesc = str(profiles[mkey]).strip()
+                    if pdesc:
+                        # Inject if key clothing/visual anchor isn't already repeated in action_clarified
+                        sample_words = [w for w in re.findall(r'[a-z]{4,}', pdesc.lower()) if w not in {"with", "from", "wearing", "fully", "clothed"}]
+                        overlap = sum(1 for w in sample_words[:8] if w in action_clarified.lower())
+                        if overlap < 4:
+                            locked_chars.append(f"{mkey} ({pdesc})")
+
+            # Enforce locked setting/environment consistency
+            scene_setting = (s.get("setting_location") or base_setting or "").strip()
+
             prompt_parts = [action_clarified]
             if custom_character and custom_character.strip():
                 prompt_parts.append(f"featuring {custom_character.strip()}")
+            elif locked_chars:
+                prompt_parts.append(f"consistent character design and outfit: {'; '.join(locked_chars)}")
+
             if custom_environment and custom_environment.strip():
                 prompt_parts.append(f"set in {custom_environment.strip()}")
+            elif scene_setting:
+                setting_words = [w for w in re.findall(r'[a-z]{4,}', scene_setting.lower()) if w not in {"with", "from", "that", "this", "near"}]
+                setting_overlap = sum(1 for w in setting_words[:6] if w in action_clarified.lower())
+                if setting_overlap < 2:
+                    prompt_parts.append(f"consistent environment setting: {scene_setting}")
+
             prompt_parts.append(style["aesthetic"])
             if custom_design_prompt and custom_design_prompt.strip():
                 prompt_parts.append(custom_design_prompt.strip())
@@ -138,7 +178,11 @@ class DesignAgent:
         # Normalize multi-cut film directions (which cause collage, split-screen, split bodies, or floating inset heads) into a unified composition.
         s = re.sub(r'\b(shot[- ]reverse[- ]shot|cut to|split[- ]screen|split[- ]view|side[- ]by[- ]side panel|collage|picture[- ]in[- ]picture|inset box|two shots?|multiple angles?)\b', 'single cohesive unified shot', s, flags=re.IGNORECASE)
         s = re.sub(r'\b(in the corner of the (frame|image)|in the corner)\b', 'in the background', s, flags=re.IGNORECASE)
-        s = re.sub(r'\b(extreme )?close[- ]up of (hands|feet|legs|eyes|mouth|fingers|toes)\b', 'medium-wide shot showing complete intact character', s, flags=re.IGNORECASE)
+        s = re.sub(r'\b(extreme )?close[- ]up of (hands|feet|legs|eyes|mouth|fingers|toes)\b', 'medium-wide shot showing complete intact fully clothed character', s, flags=re.IGNORECASE)
+        # Prevent shirtless/undressed generations caused by "upper body" or "torso" framing terms
+        s = re.sub(r'\b(full\s+)?upper[- ]body\s+(shot|portrait|view|framing)?\b', 'three-quarter length shot of fully clothed character', s, flags=re.IGNORECASE)
+        s = re.sub(r'\b(visible\s+)?upper\s+body\b', 'fully clothed figure from head to knees', s, flags=re.IGNORECASE)
+        s = re.sub(r'\btorso\b', 'clothed chest and shoulders', s, flags=re.IGNORECASE)
 
         # 0B. Strict Presenter vs. Character Separation Guard:
         # Never allow a studio presenter (Maya/host) and demonstration characters (mother/baby) to mix in the same image frame.
@@ -163,17 +207,18 @@ class DesignAgent:
             if not any(k in s.lower() for k in ["both characters", "mother and baby clearly visible", "two-character"]):
                 s = f"two-character medium shot featuring BOTH the loving mother and her adorable baby clearly visible together in the frame, mother warmly interacting with the baby, {s}"
         else:
-            has_human = bool(re.search(r'\b(man|woman|elderly|person|grandmother|grandpa|grandfather|child|boy|girl|king|queen|knight|prince|princess|chef|farmer|villager|dadi|character|astronaut|explorer|scientist|doctor|warrior|hero|she|he|her|his)\b', combined_text, re.IGNORECASE))
-            if has_human and not any(k in s.lower() for k in ["medium shot", "character portrait", "full body", "connected head", "two-character"]):
-                s = f"medium shot character portrait, complete visible upper body with natural connected head, neck and torso, {s}"
+            has_human = bool(re.search(r'\b(man|woman|elderly|person|grandmother|grandpa|grandfather|child|boy|girl|king|queen|knight|prince|princess|chef|farmer|villager|dadi|character|astronaut|explorer|scientist|doctor|warrior|hero|seller|peddler|she|he|her|his)\b', combined_text, re.IGNORECASE))
+            if has_human and not any(k in s.lower() for k in ["medium shot", "medium-wide", "three-quarter", "wide shot", "wide establishing", "low-angle", "character portrait", "full body", "full-body", "connected head", "two-character"]):
+                s = f"medium-wide shot of fully clothed character with complete natural connected head, neck, and attire, {s}"
 
-        # 2B. Material Grounding (Ensures required lesson materials are visibly present):
-        if "swing" in combined_text and not any(k in s.lower() for k in ["fabric swing", "infant swing", "cradle swing"]):
-            s += ", the baby is safely seated in a cozy fabric infant swing, gently supported by the mother's loving hands"
-        if "strawberry" in combined_text and "strawberry" not in s.lower():
-            s += ", the mother is holding a fresh bright red ripe strawberry for the baby to observe and smell"
-        if "mirror" in combined_text and not any(k in s.lower() for k in ["baby mirror", "floor mirror", "child-size mirror", "mirror"]):
-            s += ", the mother is holding a round child-safe baby mirror reflecting both smiling faces"
+        # 2B. Material Grounding (Only for parent-child / baby RBIQ lessons):
+        if is_parent_child:
+            if "swing" in combined_text and not any(k in s.lower() for k in ["fabric swing", "infant swing", "cradle swing"]):
+                s += ", the baby is safely seated in a cozy fabric infant swing, gently supported by the mother's loving hands"
+            if "strawberry" in combined_text and "strawberry" not in s.lower():
+                s += ", the mother is holding a fresh bright red ripe strawberry for the baby to observe and smell"
+            if "mirror" in combined_text and not any(k in s.lower() for k in ["baby mirror", "floor mirror", "child-size mirror", "mirror"]):
+                s += ", the mother is holding a round child-safe baby mirror reflecting both smiling faces"
 
         # 2C. Environmental Color-Bleed Prevention (Eliminates green skin and green studios):
         if "mint" in s.lower() or "green" in s.lower():
@@ -204,13 +249,13 @@ class DesignAgent:
         if "adorable disney pixar elderly indian grandmother" not in s.lower():
             grandma_scene = any(w in s.lower() for w in ["grandmother", "grandma", "paati", "elderly woman", "kitchen", "cooking stove", "clay stove", "frying"])
             if grandma_scene:
-                grandma_anchor = "medium shot character portrait of an adorable Disney Pixar elderly Indian grandmother character named Dadi, complete visible upper body with natural connected head, neck and shoulders, silver hair in a neat bun, round kind expressive eyes, wearing a traditional yellow and red cotton saree, standing cheerfully beside her rustic open-air clay stove"
+                grandma_anchor = "medium-wide shot of an adorable Disney Pixar elderly Indian grandmother character named Dadi, fully clothed with natural connected head, neck and shoulders, silver hair in a neat bun, round kind expressive eyes, wearing a traditional yellow and red cotton saree, standing cheerfully beside her rustic open-air clay stove"
                 s = re.sub(r'\b(an?\s+)?(elderly grandmother|grandmother|grandma|paati|elderly woman)(\s+(character\s+)?named\s+dadi)?\b', grandma_anchor, s, flags=re.IGNORECASE)
                 if "dadi" not in s.lower() and ("stove" in s.lower() or "kitchen" in s.lower()):
                     s = f"{grandma_anchor}, {s}"
 
-        # 5. Tree Height & Elevation (when crow is perched high)
-        if re.search(r'\b(branch|tree|perched)\b', s, re.IGNORECASE) and "fox" not in s.lower():
+        # 5. Tree Height & Elevation (only when a character/animal is perched high in a tree)
+        if re.search(r'\b(perched|high up|top branches)\b', s, re.IGNORECASE) and "fox" not in s.lower():
             if not any(w in s.lower() for w in ["towering", "elevation", "far below", "vertical scale"]):
                 s += ", towering tall tree canopy with the forest floor far below, dramatic vertical scale"
 
