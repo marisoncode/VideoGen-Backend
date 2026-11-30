@@ -327,8 +327,8 @@ VISUAL RULES — CRITICAL FOR AI IMAGE QUALITY:
   * STRICT SCENE SEPARATION — PRESENTER vs. CHARACTERS:
     - A Presenter/Host (e.g. Maya) MUST ALWAYS be in her own SEPARATE scene with ONLY the presenter in the studio.
     - Demo/character scenes MUST show ONLY those characters doing the exact activity. NEVER mix presenter + story characters in one frame.
-  * COMPLETE INTACT HUMAN ANATOMY & FULL CLOTHING:
-    - ALWAYS use "medium-wide shot", "wide establishing shot", or "three-quarter length shot" showing FULLY CLOTHED character from head to knees.
+  * COMPLETE INTACT HUMAN & ANIMAL ANATOMY & FULL CLOTHING:
+    - ALWAYS use "medium-wide shot", "wide establishing shot", or "three-quarter length shot" showing FULLY CLOTHED humans from head to knees, and FULL-BODY animals from head to tail/feet (with limbs, wings, and tails clearly visible — NEVER just an animal's head or face).
     - STRICTLY FORBIDDEN in visual_action: "upper body", "upper-body", "torso". Always state the exact full outfit in every scene.
     - NEVER use extreme close-ups of isolated body parts.
   * MANDATORY CHARACTER, DRESS & SETTING CONSISTENCY BIBLE:

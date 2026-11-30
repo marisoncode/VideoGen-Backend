@@ -222,20 +222,55 @@ class DesignAgent:
             if "maya" in s.lower() and "warm radiant" not in s.lower():
                 s += ", Maya has natural warm radiant human skin tone and healthy authentic facial complexion (never green skin)"
 
-        has_animal = bool(re.search(r'\b(fox|jackal|crow|bird|lion|tiger|bear|wolf|dog|puppy|cat|rabbit|deer|monkey|monkeys|elephant|eagle|owl|sparrow|falcon|crocodile|dragon|dinosaur|snake|horse)\b', combined_text, re.IGNORECASE))
-        if has_animal and not any(k in s.lower() for k in ["connected head", "cohesive animal", "complete animal", "avian anatomy", "connected body", "natural connected", "full body animal", "complete body"]):
-            s = f"cohesive wide shot showing complete full-body animal anatomy from head to tail/feet, {s}"
+        # 2D. Universal animal full-body grounding:
+        # AI image generators tend to render ONLY the head/face of animals (monkeys, dogs, cats, lions, etc.)
+        # For EVERY animal found in the scene, inject a full-body anchor so the whole creature is visible.
+        ANIMAL_ANATOMY = {
+            # animal keyword -> (body parts descriptor, locomotion descriptor)
+            "monkey":    ("four limbs, fur-covered body, long curling tail", "arms and legs visible"),
+            "monkeys":   ("four limbs, fur-covered body, long curling tails", "arms and legs visible"),
+            "dog":       ("four paws, fur-covered body, tail wagging", "standing or sitting"),
+            "puppy":     ("four small paws, fluffy body, short wagging tail", "sitting or trotting"),
+            "cat":       ("four paws, sleek body, long tail", "sitting or prowling"),
+            "kitten":    ("four tiny paws, fluffy body, upright tail", "sitting or playing"),
+            "lion":      ("four strong paws, muscular body, full mane, long tail with tuft", "standing"),
+            "tiger":     ("four powerful legs, striped body, long tail", "prowling or standing"),
+            "bear":      ("four stocky paws, large rounded body, short tail", "standing or sitting"),
+            "wolf":      ("four paws, bushy tail, lean muscular body", "standing or howling"),
+            "elephant":  ("four pillar-like legs, massive body, long trunk, large ears, short tail", "standing"),
+            "rabbit":    ("four legs with long hind legs, fluffy tail, tall ears", "sitting upright"),
+            "deer":      ("four slender hooves, graceful body, short tail, antlers", "standing"),
+            "horse":     ("four hooves, muscular body, flowing mane and tail", "standing or running"),
+            "fox":       ("four paws, bushy tail, slender body, pointed ears", "trotting or sitting"),
+            "jackal":    ("four paws, lean body, bushy tail, pointed ears", "standing"),
+            "snake":     ("long coiled body, no limbs, scales visible from head to tail-tip", "coiled or slithering"),
+            "crocodile": ("four short legs, long scaly body, wide snout, long tail", "lying or walking"),
+            "eagle":     ("two taloned feet, large body, broad wings, hooked beak, tail feathers", "perched or soaring"),
+            "owl":       ("two taloned feet, rounded body, large eyes, two wings", "perched on branch"),
+            "crow":      ("two taloned feet, black body, two wings, beak", "perched or flying"),
+            "bird":      ("two feet, full-body feathers, two wings, beak and tail feathers", "perched or in flight"),
+            "sparrow":   ("two tiny feet, small body, two wings, short beak", "perched"),
+            "falcon":    ("two taloned feet, streamlined body, two wings, hooked beak", "perched or diving"),
+            "dragon":    ("four legs, large body, two wings, long tail, scales", "standing or flying"),
+            "dinosaur":  ("four legs or two legs plus tail, full scaly body", "standing"),
+        }
 
-        # 2D. Monkey-specific full-body anchor (AI models often render only monkey heads/faces):
-        if re.search(r'\b(monkey|monkeys)\b', combined_text, re.IGNORECASE):
-            if not any(k in s.lower() for k in ["full-body monkey", "complete monkey body", "whole monkey", "monkey standing", "monkey sitting", "monkey climbing", "monkeys climbing", "monkeys sitting", "monkeys standing"]):
-                s = re.sub(
-                    r'\b(a\s+)?(playful\s+|brown\s+|mischievous\s+)?(monkey|monkeys)\b',
-                    lambda m: f"{'a' if 'monkey' in m.group().lower() and 'monkeys' not in m.group().lower() else ''} complete full-body {m.group().strip()} shown from head to tail with four limbs, fur-covered torso, long tail, expressive face — NOT just a head or face",
-                    s, flags=re.IGNORECASE
-                )
-                if "head to tail" not in s.lower():
-                    s = f"complete full-body monkeys visible from head to tail with arms, legs, fur and long tails clearly visible, {s}"
+        animal_grounded = False
+        for animal_key, (body_parts, locomotion) in ANIMAL_ANATOMY.items():
+            if re.search(rf'\b{re.escape(animal_key)}\b', combined_text, re.IGNORECASE):
+                already_grounded = any(phrase in s.lower() for phrase in [
+                    "full-body", "full body", "head to tail", "complete body", "whole body",
+                    "complete animal", "cohesive animal", "natural connected", "connected body"
+                ])
+                if not already_grounded:
+                    s = f"complete full-body {animal_key} shown from head to tail with {body_parts} clearly visible — NOT just a head or face, {s}"
+                    animal_grounded = True
+                    break
+
+        if not animal_grounded:
+            has_animal = bool(re.search(r'\b(animal|animals|creature|wildlife|frog|turtle|tortoise|hare|giraffe|zebra|penguin|duck|swan|goat|sheep|cow|buffalo|camel|kangaroo|squirrel|parrot|peacock|fox|jackal|crow|bird|lion|tiger|bear|wolf|dog|puppy|cat|rabbit|deer|monkey|monkeys|elephant|eagle|owl|sparrow|falcon|crocodile|dragon|dinosaur|snake|horse)\b', combined_text, re.IGNORECASE))
+            if has_animal and not any(k in s.lower() for k in ["connected head", "cohesive animal", "complete animal", "avian anatomy", "connected body", "natural connected", "full-body", "full body", "head to tail"]):
+                s = f"cohesive wide shot showing complete full-body animal anatomy from head to tail and feet — NOT just a head or face, {s}"
 
         # 3. Character Model Consistency: Fox / Jackal in Disney Pixar style
         # FLUX produces deformed deer when prompted with 'golden jackal'. Re-anchoring to cute Pixar fox guarantees adorable results.
