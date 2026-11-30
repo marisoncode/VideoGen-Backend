@@ -178,12 +178,12 @@ class ScriptAgent:
             return scenes
 
         camera_angles = [
-            "wide cinematic establishing shot with atmospheric lighting",
-            "medium close-up character shot with sharp focal depth",
-            "high-angle perspective capturing the environment",
-            "side profile angle with warm cinematic illumination",
-            "dynamic eye-level framing with cinematic depth of field",
-            "crisp focused framing capturing the character action"
+            "wide establishing shot showing complete connected characters in the environment",
+            "medium-wide eye-level shot with complete upper bodies and faces clearly visible",
+            "warm cinematic full-scene framing with soft natural depth of field",
+            "gentle three-quarter medium shot showing complete intact figures and props",
+            "balanced eye-level widescreen shot capturing all characters naturally",
+            "crisp medium-wide framing with complete connected human anatomy"
         ]
 
         print(f"[ScriptAgent] Pacing check: LLM returned {len(scenes)} scenes for {target_duration}s. Expanding to {min_scenes} visual beats...")
@@ -204,14 +204,21 @@ class ScriptAgent:
 
                 base_title = re.sub(r'(\s*\((Overview|Demonstration|In Detail|Close-up|Part \d+)\))+', '', target_scene.get('title', 'Concept'), flags=re.IGNORECASE).strip()
                 raw_vis = target_scene.get('visual_action', '').strip()
-                clean_vis = re.sub(r',?\s*(wide establishing|medium close-up|engaging overhead|side profile|dynamic perspective|crisp focused).*$', '', raw_vis, flags=re.IGNORECASE).strip().lstrip(',').strip()
+                clean_vis = re.sub(r',?\s*(wide establishing|medium close-up|medium-wide|engaging overhead|side profile|dynamic perspective|crisp focused|warm cinematic|gentle three-quarter|balanced eye-level).*$', '', raw_vis, flags=re.IGNORECASE).strip().lstrip(',').strip()
 
                 angle_idx_1 = (len(expanded) * 2) % len(camera_angles)
                 angle_idx_2 = (len(expanded) * 2 + 1) % len(camera_angles)
 
-                # Prioritize concrete story action from each part's narration so every scene has distinct, relevant subjects
-                action1 = part1_text.strip().rstrip('.') if (len(clean_vis) < 15 or "core visual concept" in clean_vis.lower()) else f"{clean_vis} (focused on {part1_text[:60].strip()})"
-                action2 = part2_text.strip().rstrip('.') if (len(clean_vis) < 15 or "core visual concept" in clean_vis.lower()) else f"{clean_vis} (focused on {part2_text[:60].strip()})"
+                # Keep presenter studio visuals ONLY on presenter intro/outro lines;
+                # if part2 narrates characters (e.g. mother/baby/story), switch visual to those characters!
+                vis_is_presenter = any(w in clean_vis.lower() for w in ["studio", "presenter", "host", "maya", "logo wall"])
+                p2_mentions_chars = any(w in part2_text.lower() for w in ["mother", "mom", "baby", "infant", "child", "boy", "girl", "bear", "fox", "crow"])
+
+                action1 = part1_text.strip().rstrip('.') if (len(clean_vis) < 15 or "core visual concept" in clean_vis.lower()) else clean_vis
+                if len(clean_vis) < 15 or "core visual concept" in clean_vis.lower() or (vis_is_presenter and p2_mentions_chars):
+                    action2 = part2_text.strip().rstrip('.')
+                else:
+                    action2 = clean_vis
 
                 s1 = dict(target_scene)
                 s1["title"] = f"{base_title} (Part 1)"
@@ -236,13 +243,19 @@ class ScriptAgent:
 
                     base_title = re.sub(r'(\s*\((Overview|Demonstration|In Detail|Close-up|Part \d+)\))+', '', target_scene.get('title', 'Concept'), flags=re.IGNORECASE).strip()
                     raw_vis = target_scene.get('visual_action', '').strip()
-                    clean_vis = re.sub(r',?\s*(wide establishing|medium close-up|engaging overhead|side profile|dynamic perspective|crisp focused).*$', '', raw_vis, flags=re.IGNORECASE).strip().lstrip(',').strip()
+                    clean_vis = re.sub(r',?\s*(wide establishing|medium close-up|medium-wide|engaging overhead|side profile|dynamic perspective|crisp focused|warm cinematic|gentle three-quarter|balanced eye-level).*$', '', raw_vis, flags=re.IGNORECASE).strip().lstrip(',').strip()
 
                     angle_idx_1 = (len(expanded) * 2) % len(camera_angles)
                     angle_idx_2 = (len(expanded) * 2 + 1) % len(camera_angles)
 
-                    action1 = part1_text.strip().rstrip('.') if (len(clean_vis) < 15 or "core visual concept" in clean_vis.lower()) else f"{clean_vis} (focused on {part1_text[:60].strip()})"
-                    action2 = part2_text.strip().rstrip('.') if (len(clean_vis) < 15 or "core visual concept" in clean_vis.lower()) else f"{clean_vis} (focused on {part2_text[:60].strip()})"
+                    vis_is_presenter = any(w in clean_vis.lower() for w in ["studio", "presenter", "host", "maya", "logo wall"])
+                    p2_mentions_chars = any(w in part2_text.lower() for w in ["mother", "mom", "baby", "infant", "child", "boy", "girl", "bear", "fox", "crow"])
+
+                    action1 = part1_text.strip().rstrip('.') if (len(clean_vis) < 15 or "core visual concept" in clean_vis.lower()) else clean_vis
+                    if len(clean_vis) < 15 or "core visual concept" in clean_vis.lower() or (vis_is_presenter and p2_mentions_chars):
+                        action2 = part2_text.strip().rstrip('.')
+                    else:
+                        action2 = clean_vis
 
                     s1 = dict(target_scene)
                     s1["title"] = f"{base_title} (Part 1)"
@@ -314,8 +327,18 @@ MANDATORY PEDAGOGICAL SPECIFICATIONS:
 - TARGET AUDIENCE / GRADE: {target_audience}.
 - {topic_instruction}
 - STRICT FACTUAL INTEGRITY: Preserve textbook facts and definitions accurately. Never fabricate unsupported claims.
-- VISUAL ACTION & CINEMATOGRAPHY RULES:
-  * CHARACTER CAST INTEGRITY: When a story introduces key characters (e.g. an elderly grandmother making food, a crow, a jackal), the opening scenes MUST visibly feature those characters. Frame human characters in a medium shot showing their full upper body, shoulders, and connected posture (e.g. kind elderly grandmother standing cheerfully beside her rustic clay stove frying food), never an extreme macro close-up of cookware that causes floating heads or detached body parts!
+- VISUAL ACTION & CINEMATOGRAPHY RULES (CRITICAL FOR CLEAN IMAGES):
+  * STRICT SCENE SEPARATION — PRESENTER vs. CHARACTERS (MANDATORY):
+    - A Presenter/Host (e.g. Maya) MUST ALWAYS be in her own SEPARATE scene (e.g. Scene 1 Intro and Final Scene Outro), with ONLY the presenter alone in the studio!
+    - Whenever the presenter's voiceover talks ABOUT other characters (such as a mother, baby, children, or story characters doing an activity), that MUST be a SEPARATE scene whose 'visual_action' shows ONLY those characters performing the action — NEVER put the presenter on-screen in the same scene as the mother/baby/story characters!
+    - NEVER mix presenter + demonstration characters in one scene, and NEVER use split-screen, inset boxes, or "while presenter explains" inside 'visual_action'.
+    - Each scene's 'narration' MUST strictly match its 'visual_action':
+      * Presenter Scene: 'narration' is ONLY the greeting/intro or closing/outro; 'visual_action' shows ONLY the presenter in the studio.
+      * Character/Demo Scene: 'narration' is the voiceover explaining the characters' activity (or character dialogue); 'visual_action' shows ONLY those characters (e.g. mother and baby together) doing that exact activity.
+  * COMPLETE INTACT HUMAN ANATOMY (NO SPLIT OR CROPPED BODIES):
+    - ALWAYS describe humans in a "medium-wide shot" or "full upper-body shot" showing complete, connected heads, necks, torsos, and arms in one single unified scene.
+    - NEVER ask for extreme macro close-ups of isolated body parts (e.g. "close-up of hands", "close-up of feet"), split panels, or cropped silhouettes, as diffusion models will split or deform human bodies!
+  * CHARACTER CAST INTEGRITY: When a story introduces key characters (e.g. an elderly grandmother making food, a crow, a jackal), the opening scenes MUST visibly feature those characters with complete connected posture.
   * NO ANIMAL CHIMERAS / HYBRIDS: AI image generators easily blend features if two different animals are described in the same close-up (e.g. creating a crow with a jackal head or body). To prevent this, prefer shot-reverse-shot cinematography:
     - Dedicated Scene A: Focus solely on the golden jackal on the forest floor looking upward.
     - Dedicated Scene B: Focus solely on the black crow perched high on the branch looking down.

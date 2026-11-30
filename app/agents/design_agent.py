@@ -135,9 +135,18 @@ class DesignAgent:
         s = visual_prompt.strip()
 
         # 0. Universal Diffusion Composition: Diffusion models generate ONE single cohesive still frame.
-        # Normalize multi-cut film directions (which cause collage, split-screen, or floating inset heads) into a unified composition.
-        s = re.sub(r'\b(shot[- ]reverse[- ]shot|cut to|split[- ]screen|two shots?|multiple angles?)\b', 'cohesive unified shot', s, flags=re.IGNORECASE)
+        # Normalize multi-cut film directions (which cause collage, split-screen, split bodies, or floating inset heads) into a unified composition.
+        s = re.sub(r'\b(shot[- ]reverse[- ]shot|cut to|split[- ]screen|split[- ]view|side[- ]by[- ]side panel|collage|picture[- ]in[- ]picture|inset box|two shots?|multiple angles?)\b', 'single cohesive unified shot', s, flags=re.IGNORECASE)
         s = re.sub(r'\b(in the corner of the (frame|image)|in the corner)\b', 'in the background', s, flags=re.IGNORECASE)
+        s = re.sub(r'\b(extreme )?close[- ]up of (hands|feet|legs|eyes|mouth|fingers|toes)\b', 'medium-wide shot showing complete intact character', s, flags=re.IGNORECASE)
+
+        # 0B. Strict Presenter vs. Character Separation Guard:
+        # Never allow a studio presenter (Maya/host) and demonstration characters (mother/baby) to mix in the same image frame.
+        has_demo_chars = bool(re.search(r'\b(mother|mom|baby|infant|toddler)\b', s, re.IGNORECASE))
+        has_studio_host = bool(re.search(r'\b(maya|presenter|tv studio|studio wall|logo wall)\b', s, re.IGNORECASE))
+        if has_demo_chars and has_studio_host:
+            s = re.sub(r'\b(while\s+)?(maya|the\s+presenter|the\s+host)\s+(explains|narrates|watches|stands|speaks|in\s+the\s+studio)[^,.]*[,.]?\s*', '', s, flags=re.IGNORECASE).strip()
+            s = re.sub(r'\b(in\s+the\s+tv\s+studio|at\s+the\s+studio\s+wall)\b', 'in a warm sunlit nursery', s, flags=re.IGNORECASE)
 
         # 1. Cultural food disambiguation: Vada -> physical doughnut fritter description
         if "golden-brown crispy savory fried doughnut fritter" not in s.lower():
