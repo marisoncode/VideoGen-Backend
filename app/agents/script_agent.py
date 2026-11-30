@@ -143,22 +143,23 @@ class ScriptAgent:
 
     def _calculate_scene_bounds(self, target_duration: int) -> tuple[int, int]:
         """
-        Calculates optimal minimum and maximum scene counts for dynamic educational video pacing.
-        Each visual keyframe lasts approx 13 to 17 seconds to keep viewers visually engaged.
-        For a 120s (2m) video, yields 7 to 9 scenes (~15s per scene).
+        Calculates optimal minimum and maximum scene counts for story/educational video pacing.
+        Every distinct story beat, micro-event, or emotional reaction gets its own scene.
+        Each visual keyframe lasts approx 8-12 seconds to give rich scene coverage.
+        For a 120s (2m) video, yields 10 to 15 scenes (~8-12s per scene).
         """
         if target_duration <= 35:
-            return 2, 3
-        elif target_duration <= 75:   # ~1 minute (60s) -> 4 to 6 scenes (~12-15s per scene)
-            return 4, 6
-        elif target_duration <= 135:  # ~2 minutes (120s) -> 7 to 9 scenes (~13-17s per scene)
-            return 7, 9
-        elif target_duration <= 195:  # ~3 minutes (180s) -> 10 to 12 scenes (~15-18s per scene)
-            return 10, 12
-        elif target_duration <= 255:  # ~4 minutes (240s) -> 13 to 15 scenes
-            return 13, 15
-        else:                         # 5 minutes (300s) -> 16 to 20 scenes
-            return 16, 20
+            return 3, 5
+        elif target_duration <= 75:   # ~1 minute -> 6 to 9 scenes
+            return 6, 9
+        elif target_duration <= 135:  # ~2 minutes (120s) -> 10 to 15 scenes (~8-12s per scene)
+            return 10, 15
+        elif target_duration <= 195:  # ~3 minutes (180s) -> 15 to 20 scenes
+            return 15, 20
+        elif target_duration <= 255:  # ~4 minutes (240s) -> 20 to 26 scenes
+            return 20, 26
+        else:                         # 5 minutes (300s) -> 26 to 32 scenes
+            return 26, 32
 
     def _enforce_scene_pacing(
         self,
@@ -281,12 +282,22 @@ MANDATORY SPECIFICATIONS:
   * TOTAL narration across all scenes combined must equal approximately {total_target_words} words.
   * Each scene's narration must have approximately {words_per_scene} words (3-5 comprehensive sentences). Do NOT write brief 1-sentence summaries!
 
-CORE CONTENT COVERAGE — NON-NEGOTIABLE:
-- ONE EVENT = ONE SCENE: Each distinct action, moment, or beat MUST be its own separate scene with its own unique visual. NEVER collapse two story actions into one scene.
-- SPLIT DUAL EMOTIONS (CRITICAL): If a character experiences two distinct emotions in sequence (e.g. first CONFUSED then ANGRY, or first SCARED then RELIEVED), they MUST be two separate consecutive scenes — one scene per emotion state — with clearly different facial expressions and body language described in visual_action and facial_motion.
-- MICRO-BEAT COVERAGE: Before each major action, show the leading micro-beat. Example: before "hat seller wakes up and panics" → Scene A: "sleeping peacefully under tree", Scene B: "stirring awake, confused look", Scene C: "leaping up in shock seeing empty basket."
-- CAUSE → EFFECT: Every cause must be shown visually, then its effect shown as a separate scene. Never let a consequence appear without its cause depicted first.
-- CHARACTER REACTIONS HAVE THEIR OWN SCENES: Every time a character reacts (surprise, joy, fear, frustration, wit), that reaction is its own dedicated scene with a distinct visual.
+CORE CONTENT COVERAGE — ZERO TOLERANCE FOR SKIPPED SCENES:
+- SCENE BUDGET: For this {target_duration}s video, the minimum is {min_scenes} scenes and maximum is {max_scenes} scenes (each ~{avg_scene_dur}s). You MUST use the FULL scene budget. It is FORBIDDEN to stop at fewer than {min_scenes} scenes.
+- ONE EVENT = ONE SCENE, NO EXCEPTIONS: Each individual action, moment, or beat must be its own dedicated scene. NEVER merge two things into one. Examples of what must NEVER be merged:
+  * "monkey steals hats" and "hat seller wakes up" → these are TWO separate scenes, never one.
+  * "hat seller sits down" and "hat seller sleeps" → TWO separate scenes.
+  * "hat seller sees empty basket" (confusion) and "hat seller spots monkeys" (shock/anger) → TWO separate scenes.
+- SPLIT DUAL EMOTIONS — MANDATORY: If a character shifts from one emotion to another, those are TWO separate scenes. Each scene = one emotion = one distinct expression/pose. Examples:
+  * First scene: Hat seller stares at empty basket — CONFUSED (head tilted, one eyebrow raised, finger scratching temple)
+  * Next scene: Hat seller looks up and sees monkeys wearing his caps — SHOCKED then FURIOUS (jaw dropped wide, then fists clenched, brows V-furrowed, shouting)
+- MICRO-BEAT SEQUENCE (MANDATORY): Break every major story event into its constituent micro-beats, each as a separate scene:
+  * "Hat seller rests" → Scene: sitting down with tired expression → Scene: closing eyes → Scene: sleeping deeply
+  * "Monkeys steal hats" → Scene: monkeys silently descending while seller sleeps → Scene: monkeys curiously examining the basket → Scene: each monkey grabbing a cap and placing it on their head with gleeful mischief
+  * "Hat seller wakes up" → Scene: stirring, eyes half-open confused → Scene: seeing empty basket with panic → Scene: looking up at tree and seeing monkeys wearing caps — jaw dropped
+- CAUSE → EFFECT: Every cause must be its own scene BEFORE showing its effect. Never let a consequence appear without its cause depicted first.
+- CHARACTER REACTIONS HAVE THEIR OWN SCENES: Every reaction (surprise, joy, fear, frustration, wit, relief) is its own dedicated scene. Never skip a reaction.
+- STORY COMPLETENESS CHECK: Before finalizing, verify every story beat is covered: introduction → setup → inciting incident (each sub-beat) → rising action → climax → resolution → ending. Zero beats may be skipped.
 
 EMOTION DIRECTION — MANDATORY FOR EVERY SCENE:
 - In visual_action and facial_motion, name the EXACT emotion AND its EXACT physical expression. NEVER use vague words:

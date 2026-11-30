@@ -103,6 +103,7 @@ class DesignAgent:
             action_clarified = self._disambiguate_and_clarify_visual(action_raw, narration=narration)
 
             # Enforce locked character appearance & outfit consistency from character_profiles
+            # Always inject profile for EVERY character present — no overlap shortcut skipping
             locked_chars = []
             if not (custom_character and custom_character.strip()) and profiles:
                 present_names = s.get("characters_present") or []
@@ -120,11 +121,7 @@ class DesignAgent:
                 for mkey in matched_names:
                     pdesc = str(profiles[mkey]).strip()
                     if pdesc:
-                        # Inject if key clothing/visual anchor isn't already repeated in action_clarified
-                        sample_words = [w for w in re.findall(r'[a-z]{4,}', pdesc.lower()) if w not in {"with", "from", "wearing", "fully", "clothed"}]
-                        overlap = sum(1 for w in sample_words[:8] if w in action_clarified.lower())
-                        if overlap < 4:
-                            locked_chars.append(f"{mkey} ({pdesc})")
+                        locked_chars.append(f"{mkey} — exact consistent appearance: {pdesc}")
 
             # Enforce locked setting/environment consistency
             scene_setting = (s.get("setting_location") or base_setting or "").strip()
@@ -133,15 +130,13 @@ class DesignAgent:
             if custom_character and custom_character.strip():
                 prompt_parts.append(f"featuring {custom_character.strip()}")
             elif locked_chars:
-                prompt_parts.append(f"consistent character design and outfit: {'; '.join(locked_chars)}")
+                # Always prepend character consistency anchor at the START of the prompt
+                prompt_parts = [f"CONSISTENT CHARACTER DESIGN — {'; '.join(locked_chars)}", action_clarified]
 
             if custom_environment and custom_environment.strip():
                 prompt_parts.append(f"set in {custom_environment.strip()}")
             elif scene_setting:
-                setting_words = [w for w in re.findall(r'[a-z]{4,}', scene_setting.lower()) if w not in {"with", "from", "that", "this", "near"}]
-                setting_overlap = sum(1 for w in setting_words[:6] if w in action_clarified.lower())
-                if setting_overlap < 2:
-                    prompt_parts.append(f"consistent environment setting: {scene_setting}")
+                prompt_parts.append(f"CONSISTENT SETTING — {scene_setting}")
 
             prompt_parts.append(style["aesthetic"])
             if custom_design_prompt and custom_design_prompt.strip():
@@ -227,9 +222,20 @@ class DesignAgent:
             if "maya" in s.lower() and "warm radiant" not in s.lower():
                 s += ", Maya has natural warm radiant human skin tone and healthy authentic facial complexion (never green skin)"
 
-        has_animal = bool(re.search(r'\b(fox|jackal|crow|bird|lion|tiger|bear|wolf|dog|puppy|cat|rabbit|deer|monkey|elephant|eagle|owl|sparrow|falcon|crocodile|dragon|dinosaur|snake|horse)\b', combined_text, re.IGNORECASE))
-        if has_animal and not any(k in s.lower() for k in ["connected head", "cohesive animal", "complete animal", "avian anatomy", "connected body", "natural connected"]):
-            s = f"cohesive single shot with complete natural animal anatomy, {s}"
+        has_animal = bool(re.search(r'\b(fox|jackal|crow|bird|lion|tiger|bear|wolf|dog|puppy|cat|rabbit|deer|monkey|monkeys|elephant|eagle|owl|sparrow|falcon|crocodile|dragon|dinosaur|snake|horse)\b', combined_text, re.IGNORECASE))
+        if has_animal and not any(k in s.lower() for k in ["connected head", "cohesive animal", "complete animal", "avian anatomy", "connected body", "natural connected", "full body animal", "complete body"]):
+            s = f"cohesive wide shot showing complete full-body animal anatomy from head to tail/feet, {s}"
+
+        # 2D. Monkey-specific full-body anchor (AI models often render only monkey heads/faces):
+        if re.search(r'\b(monkey|monkeys)\b', combined_text, re.IGNORECASE):
+            if not any(k in s.lower() for k in ["full-body monkey", "complete monkey body", "whole monkey", "monkey standing", "monkey sitting", "monkey climbing", "monkeys climbing", "monkeys sitting", "monkeys standing"]):
+                s = re.sub(
+                    r'\b(a\s+)?(playful\s+|brown\s+|mischievous\s+)?(monkey|monkeys)\b',
+                    lambda m: f"{'a' if 'monkey' in m.group().lower() and 'monkeys' not in m.group().lower() else ''} complete full-body {m.group().strip()} shown from head to tail with four limbs, fur-covered torso, long tail, expressive face — NOT just a head or face",
+                    s, flags=re.IGNORECASE
+                )
+                if "head to tail" not in s.lower():
+                    s = f"complete full-body monkeys visible from head to tail with arms, legs, fur and long tails clearly visible, {s}"
 
         # 3. Character Model Consistency: Fox / Jackal in Disney Pixar style
         # FLUX produces deformed deer when prompted with 'golden jackal'. Re-anchoring to cute Pixar fox guarantees adorable results.
