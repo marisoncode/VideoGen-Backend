@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     REPLICATE_API_TOKEN: str = ""
     DEAPI_API_KEY: str = ""
     LTX_API_KEY: str = ""
+    WAVESPEED_API_KEY: str = ""
 
     # Default Voice
     DEFAULT_VOICE: str = "Reference Voice Clone (100% Match)"

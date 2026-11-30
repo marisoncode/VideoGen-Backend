@@ -7,10 +7,11 @@ from app.services.video_providers_service import video_providers_service
 class VideoAgent:
     """
     Dedicated Video Animation & Assembly Agent with Interconnected Multi-Provider Failover:
-    1. deAPI (LTX-2.5 22B / MiniMax H3)
-    2. LTX API (api.ltx.video)
-    3. Replicate (LTX-Video)
-    4. FFmpeg 1080p Camera Motion (0-credit local failsafe)
+    1. WaveSpeed AI (Wan 2.1 / LTX-Video)
+    2. deAPI (LTX-2.5 22B / MiniMax H3)
+    3. LTX API (api.ltx.video)
+    4. Replicate (LTX-Video)
+    5. FFmpeg 1080p Camera Motion (0-credit local failsafe)
     """
 
     def animate_or_motion_clip(
@@ -35,7 +36,21 @@ class VideoAgent:
         animation_clip = None
         method_used = "camera_motion"
 
-        # 1. Try deAPI (LTX-2.5 22B / MiniMax H3) if configured
+        # 1. Try WaveSpeed AI if configured
+        if not animation_clip and image_path and motion_prompt and video_providers_service.is_wavespeed_configured():
+            try:
+                ws_clip = video_providers_service.try_wavespeed_img2video(
+                    image_path=image_path,
+                    motion_prompt=motion_prompt,
+                    duration_sec=int(dur)
+                )
+                if ws_clip and os.path.exists(ws_clip):
+                    animation_clip = ws_clip
+                    method_used = "wavespeed_video_animation"
+            except Exception as e:
+                print(f"[VideoAgent] WaveSpeed animation notice on scene {scene_index + 1}: {e}")
+
+        # 2. Try deAPI (LTX-2.5 22B / MiniMax H3) if configured
         if not animation_clip and image_path and motion_prompt and video_providers_service.is_deapi_configured():
             try:
                 deapi_clip = video_providers_service.try_deapi_img2video(

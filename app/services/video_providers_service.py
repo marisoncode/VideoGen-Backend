@@ -39,12 +39,23 @@ class VideoProvidersService:
             or getattr(settings, "LTX_API_KEY", "").strip()
         )
 
+    @staticmethod
+    def get_wavespeed_key() -> str:
+        return (
+            os.getenv("WAVESPEED_API_KEY", "").strip()
+            or getattr(settings, "WAVESPEED_API_KEY", "").strip()
+        )
+
     def is_deapi_configured(self) -> bool:
         k = self.get_deapi_key()
         return bool(k and len(k) > 10)
 
     def is_ltx_configured(self) -> bool:
         k = self.get_ltx_key()
+        return bool(k and len(k) > 10)
+
+    def is_wavespeed_configured(self) -> bool:
+        k = self.get_wavespeed_key()
         return bool(k and len(k) > 10)
 
     def try_deapi_img2video(
@@ -185,6 +196,85 @@ class VideoProvidersService:
             self._log("LTX-API", f"HTTP {res.status_code}: {res.text[:180]}")
         except Exception as e:
             self._log("LTX-API", f"Notice: {e}")
+
+        return None
+
+    def try_wavespeed_img2video(
+        self,
+        image_path: str,
+        motion_prompt: str,
+        duration_sec: int = 5,
+        output_dir: Optional[str] = None
+    ) -> Optional[str]:
+        """Animates a keyframe using WaveSpeed AI REST API v3."""
+        api_key = self.get_wavespeed_key()
+        if not api_key or not os.path.exists(image_path):
+            return None
+
+        out_folder = output_dir or os.path.join(settings.BASE_DIR, "storage", "visual_cache", "wavespeed_clips")
+        os.makedirs(out_folder, exist_ok=True)
+
+        ext = os.path.splitext(image_path)[1].lower()
+        mime = "image/png" if ext == ".png" else "image/jpeg"
+        with open(image_path, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode("utf-8")
+        data_uri = f"data:{mime};base64,{b64}"
+
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json"
+        }
+        enhanced_prompt = motion_prompt.strip() or "gentle natural character movement, soft blinking, warm smile, smooth cinematic motion"
+        dur_val = 5 if duration_sec <= 6 else 10
+
+        for model_id in ["wavespeed-ai/wan-2.1/i2v-480p", "wavespeed-ai/ltx-video/i2v"]:
+            try:
+                self._log("WaveSpeed", f"Submitting task to {model_id}...")
+                res = requests.post(
+                    f"https://api.wavespeed.ai/api/v3/{model_id}",
+                    headers=headers,
+                    json={
+                        "image": data_uri,
+                        "prompt": enhanced_prompt,
+                        "duration": dur_val
+                    },
+                    timeout=45
+                )
+                if res.status_code not in [200, 201, 202]:
+                    self._log("WaveSpeed", f"{model_id} HTTP {res.status_code}: {res.text[:160]}")
+                    continue
+
+                res_json = res.json()
+                task_id = res_json.get("data", {}).get("id") or res_json.get("id")
+                if not task_id:
+                    continue
+
+                self._log("WaveSpeed", f"Task {task_id} queued. Polling for completion...")
+                poll_url = f"https://api.wavespeed.ai/api/v3/predictions/{task_id}/result"
+                start_t = time.time()
+                while time.time() - start_t < 240:
+                    time.sleep(5)
+                    p_res = requests.get(poll_url, headers=headers, timeout=20)
+                    if p_res.status_code == 200:
+                        p_data = p_res.json().get("data", {})
+                        status = str(p_data.get("status", "")).lower()
+                        if status == "completed":
+                            outputs = p_data.get("outputs") or []
+                            if outputs:
+                                vid_url = outputs[0]
+                                local_mp4 = os.path.join(out_folder, f"ws_{task_id}.mp4")
+                                v_res = requests.get(vid_url, stream=True, timeout=120)
+                                with open(local_mp4, "wb") as out_f:
+                                    for chunk in v_res.iter_content(chunk_size=8192):
+                                        if chunk:
+                                            out_f.write(chunk)
+                                self._log("WaveSpeed", f"Saved animated clip: {local_mp4}")
+                                return local_mp4
+                        elif status in ["failed", "cancelled", "canceled", "timeout", "deleted"]:
+                            self._log("WaveSpeed", f"Task {task_id} failed: {p_data.get('error')}")
+                            break
+            except Exception as e:
+                self._log("WaveSpeed", f"{model_id} notice: {e}")
 
         return None
 
