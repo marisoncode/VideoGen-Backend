@@ -79,7 +79,7 @@ class CloudflareConfigPayload(BaseModel):
     slot: Optional[str] = "user"
 
 class VideoProviderConfigPayload(BaseModel):
-    provider: str  # "wavespeed", "deapi", "ltx", or "replicate"
+    provider: str  # "wavespeed", "siliconflow", "deapi", "ltx", or "replicate"
     api_key: str
 
 class RegenerateImagePayload(BaseModel):
@@ -271,12 +271,13 @@ def update_cloudflare_config(payload: CloudflareConfigPayload):
         "message": f"Cloudflare {slot.upper()} credentials saved! ({len(accounts)} active failover account(s))"
     }
 
-# Video Providers Status & Configuration (WaveSpeed, deAPI, LTX API, Replicate)
+# Video Providers Status & Configuration (WaveSpeed, SiliconFlow, deAPI, LTX API, Replicate)
 @app.get("/api/v1/video-providers/status")
 def get_video_providers_status():
     """Returns connected status for all interconnected Video Agent providers."""
     from app.services.video_providers_service import video_providers_service
     ws_key = video_providers_service.get_wavespeed_key()
+    sf_key = video_providers_service.get_siliconflow_key()
     deapi_key = video_providers_service.get_deapi_key()
     ltx_key = video_providers_service.get_ltx_key()
     rep_key = os.getenv("REPLICATE_API_TOKEN", "").strip()
@@ -286,6 +287,7 @@ def get_video_providers_status():
 
     providers = {
         "wavespeed": {"configured": video_providers_service.is_wavespeed_configured(), "preview": mask(ws_key), "model": "wan-2.1 / ltx-video"},
+        "siliconflow": {"configured": video_providers_service.is_siliconflow_configured(), "preview": mask(sf_key), "model": "Wan2.2 / Wan2.1 I2V"},
         "deapi": {"configured": video_providers_service.is_deapi_configured(), "preview": mask(deapi_key), "model": "Ltx2_5_22B_Dist_INT8"},
         "ltx": {"configured": video_providers_service.is_ltx_configured(), "preview": mask(ltx_key), "model": "ltx-2-fast"},
         "replicate": {"configured": replicate_service.is_configured(), "preview": mask(rep_key), "model": "LTX-Video"},
@@ -295,7 +297,7 @@ def get_video_providers_status():
 
 @app.post("/api/v1/video-providers/config")
 def update_video_provider_config(payload: VideoProviderConfigPayload):
-    """Saves an API key for WaveSpeed, deAPI, LTX API, or Replicate."""
+    """Saves an API key for WaveSpeed, SiliconFlow, deAPI, LTX API, or Replicate."""
     from app.services.video_providers_service import video_providers_service
     prov = payload.provider.strip().lower()
     key = payload.api_key.strip()
@@ -304,6 +306,7 @@ def update_video_provider_config(payload: VideoProviderConfigPayload):
 
     var_map = {
         "wavespeed": "WAVESPEED_API_KEY",
+        "siliconflow": "SILICONFLOW_API_KEY",
         "deapi": "DEAPI_API_KEY",
         "ltx": "LTX_API_KEY",
         "replicate": "REPLICATE_API_TOKEN"
@@ -340,6 +343,7 @@ def get_replicate_status():
     from app.services.video_providers_service import video_providers_service
     is_conf = (
         video_providers_service.is_wavespeed_configured()
+        or video_providers_service.is_siliconflow_configured()
         or video_providers_service.is_deapi_configured()
         or video_providers_service.is_ltx_configured()
         or replicate_service.is_configured()

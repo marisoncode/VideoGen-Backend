@@ -46,6 +46,13 @@ class VideoProvidersService:
             or getattr(settings, "WAVESPEED_API_KEY", "").strip()
         )
 
+    @staticmethod
+    def get_siliconflow_key() -> str:
+        return (
+            os.getenv("SILICONFLOW_API_KEY", "").strip()
+            or getattr(settings, "SILICONFLOW_API_KEY", "").strip()
+        )
+
     def is_deapi_configured(self) -> bool:
         k = self.get_deapi_key()
         return bool(k and len(k) > 10)
@@ -56,6 +63,10 @@ class VideoProvidersService:
 
     def is_wavespeed_configured(self) -> bool:
         k = self.get_wavespeed_key()
+        return bool(k and len(k) > 10)
+
+    def is_siliconflow_configured(self) -> bool:
+        k = self.get_siliconflow_key()
         return bool(k and len(k) > 10)
 
     def try_deapi_img2video(
@@ -275,6 +286,87 @@ class VideoProvidersService:
                             break
             except Exception as e:
                 self._log("WaveSpeed", f"{model_id} notice: {e}")
+
+        return None
+
+    def try_siliconflow_img2video(
+        self,
+        image_path: str,
+        motion_prompt: str,
+        output_dir: Optional[str] = None
+    ) -> Optional[str]:
+        """Animates a keyframe using SiliconFlow Video API (Wan2.2 / Wan2.1 I2V)."""
+        api_key = self.get_siliconflow_key()
+        if not api_key or not os.path.exists(image_path):
+            return None
+
+        out_folder = output_dir or os.path.join(settings.BASE_DIR, "storage", "visual_cache", "siliconflow_clips")
+        os.makedirs(out_folder, exist_ok=True)
+
+        ext = os.path.splitext(image_path)[1].lower()
+        mime = "image/png" if ext == ".png" else "image/jpeg"
+        with open(image_path, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode("utf-8")
+        data_uri = f"data:{mime};base64,{b64}"
+
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json"
+        }
+        enhanced_prompt = motion_prompt.strip() or "gentle natural character movement, soft blinking, warm smile, smooth cinematic motion"
+
+        for model_name in ["Wan-AI/Wan2.2-I2V-A14B", "Wan-AI/Wan2.1-I2V-14B-720P-Turbo", "Wan-AI/Wan2.1-I2V-14B-720P"]:
+            try:
+                self._log("SiliconFlow", f"Submitting I2V request with {model_name}...")
+                res = requests.post(
+                    "https://api.siliconflow.com/v1/video/submit",
+                    headers=headers,
+                    json={
+                        "model": model_name,
+                        "prompt": enhanced_prompt,
+                        "image": data_uri
+                    },
+                    timeout=45
+                )
+                if res.status_code not in [200, 201, 202]:
+                    self._log("SiliconFlow", f"{model_name} HTTP {res.status_code}: {res.text[:160]}")
+                    continue
+
+                req_id = res.json().get("requestId")
+                if not req_id:
+                    continue
+
+                self._log("SiliconFlow", f"Job queued ({req_id}). Polling for completion...")
+                start_t = time.time()
+                while time.time() - start_t < 240:
+                    time.sleep(6)
+                    p_res = requests.post(
+                        "https://api.siliconflow.com/v1/video/status",
+                        headers=headers,
+                        json={"requestId": req_id},
+                        timeout=20
+                    )
+                    if p_res.status_code == 200:
+                        p_json = p_res.json()
+                        status = str(p_json.get("status", "")).lower()
+                        if status == "succeeded":
+                            results = p_json.get("results") or {}
+                            videos = results.get("videos") or []
+                            vid_url = videos[0].get("url") if videos else results.get("url")
+                            if vid_url:
+                                local_mp4 = os.path.join(out_folder, f"sf_{req_id}.mp4")
+                                v_res = requests.get(vid_url, stream=True, timeout=120)
+                                with open(local_mp4, "wb") as out_f:
+                                    for chunk in v_res.iter_content(chunk_size=8192):
+                                        if chunk:
+                                            out_f.write(chunk)
+                                self._log("SiliconFlow", f"Saved animated clip: {local_mp4}")
+                                return local_mp4
+                        elif status in ["failed", "error", "canceled"]:
+                            self._log("SiliconFlow", f"Job {req_id} failed: {p_json.get('reason') or p_json.get('message')}")
+                            break
+            except Exception as e:
+                self._log("SiliconFlow", f"{model_name} notice: {e}")
 
         return None
 

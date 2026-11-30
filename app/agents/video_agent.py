@@ -8,10 +8,11 @@ class VideoAgent:
     """
     Dedicated Video Animation & Assembly Agent with Interconnected Multi-Provider Failover:
     1. WaveSpeed AI (Wan 2.1 / LTX-Video)
-    2. deAPI (LTX-2.5 22B / MiniMax H3)
-    3. LTX API (api.ltx.video)
-    4. Replicate (LTX-Video)
-    5. FFmpeg 1080p Camera Motion (0-credit local failsafe)
+    2. SiliconFlow (Wan 2.2 / Wan 2.1 I2V)
+    3. deAPI (LTX-2.5 22B / MiniMax H3)
+    4. LTX API (api.ltx.video)
+    5. Replicate (LTX-Video)
+    6. FFmpeg 1080p Camera Motion (0-credit local failsafe)
     """
 
     def animate_or_motion_clip(
@@ -50,7 +51,20 @@ class VideoAgent:
             except Exception as e:
                 print(f"[VideoAgent] WaveSpeed animation notice on scene {scene_index + 1}: {e}")
 
-        # 2. Try deAPI (LTX-2.5 22B / MiniMax H3) if configured
+        # 2. Try SiliconFlow (Wan 2.2 / Wan 2.1) if configured
+        if not animation_clip and image_path and motion_prompt and video_providers_service.is_siliconflow_configured():
+            try:
+                sf_clip = video_providers_service.try_siliconflow_img2video(
+                    image_path=image_path,
+                    motion_prompt=motion_prompt
+                )
+                if sf_clip and os.path.exists(sf_clip):
+                    animation_clip = sf_clip
+                    method_used = "siliconflow_video_animation"
+            except Exception as e:
+                print(f"[VideoAgent] SiliconFlow animation notice on scene {scene_index + 1}: {e}")
+
+        # 3. Try deAPI (LTX-2.5 22B / MiniMax H3) if configured
         if not animation_clip and image_path and motion_prompt and video_providers_service.is_deapi_configured():
             try:
                 deapi_clip = video_providers_service.try_deapi_img2video(
