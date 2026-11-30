@@ -76,6 +76,11 @@ class GroqConfigPayload(BaseModel):
 class CloudflareConfigPayload(BaseModel):
     account_id: str
     api_token: str
+    slot: Optional[str] = "user"
+
+class VideoProviderConfigPayload(BaseModel):
+    provider: str  # "deapi", "ltx", or "replicate"
+    api_key: str
 
 class RegenerateImagePayload(BaseModel):
     scene_index: int
@@ -189,62 +194,152 @@ def update_groq_config(payload: GroqConfigPayload):
         "configured": bool(token and token.startswith("gsk_"))
     }
 
-# Cloudflare Workers AI Status & Configuration (10,000 Free Neurons/Day)
+# Cloudflare Workers AI Status & Configuration (Multi-Account Rotation + Manual User Slot)
 @app.get("/api/v1/cloudflare/status")
 def get_cloudflare_status():
-    """Returns whether Cloudflare Workers AI credentials are configured."""
-    account_id = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip() or getattr(settings, "CLOUDFLARE_ACCOUNT_ID", "").strip()
-    api_token = os.getenv("CLOUDFLARE_API_TOKEN", "").strip() or getattr(settings, "CLOUDFLARE_API_TOKEN", "").strip()
-    is_conf = bool(account_id and api_token)
-    masked_token = (api_token[:6] + "..." + api_token[-4:]) if len(api_token) > 10 else ("Configured" if is_conf else "")
+    """Returns configured Cloudflare Workers AI accounts and failover status."""
+    accounts = image_agent.get_cloudflare_accounts()
+    is_conf = len(accounts) > 0
+    primary = accounts[0] if is_conf else {}
+    acc_id = primary.get("account_id", "")
+    tok = primary.get("api_token", "")
+    masked_token = (tok[:6] + "..." + tok[-4:]) if len(tok) > 10 else ("Configured" if is_conf else "")
+
+    account_previews = [
+        {
+            "label": a["label"],
+            "account_id_preview": (a["account_id"][:8] + "...") if len(a["account_id"]) > 10 else a["account_id"],
+            "token_preview": (a["api_token"][:6] + "..." + a["api_token"][-4:]) if len(a["api_token"]) > 10 else "Configured"
+        }
+        for a in accounts
+    ]
+    total_neurons = len(accounts) * 10000
+
     return {
         "configured": is_conf,
-        "account_id_preview": (account_id[:8] + "...") if len(account_id) > 10 else account_id,
+        "accounts_configured": len(accounts),
+        "accounts": account_previews,
+        "account_id_preview": (acc_id[:8] + "...") if len(acc_id) > 10 else acc_id,
         "token_preview": masked_token,
         "model": "@cf/black-forest-labs/flux-1-schnell",
-        "free_allowance": "10,000 Neurons/day (~50-70 images/day for $0)"
+        "free_allowance": f"{total_neurons:,} Neurons/day across {len(accounts)} account(s)" if is_conf else "10,000 Neurons/day per account"
     }
 
 @app.post("/api/v1/cloudflare/config")
 def update_cloudflare_config(payload: CloudflareConfigPayload):
-    """Saves Cloudflare Workers AI credentials into environment and .env file."""
+    """Saves Cloudflare Workers AI credentials (supports slots 1, 2, 3, or manual user key)."""
     account_id = payload.account_id.strip()
     api_token = payload.api_token.strip()
+    slot = (payload.slot or "user").strip().lower()
 
-    os.environ["CLOUDFLARE_ACCOUNT_ID"] = account_id
-    os.environ["CLOUDFLARE_API_TOKEN"] = api_token
-    settings.CLOUDFLARE_ACCOUNT_ID = account_id
-    settings.CLOUDFLARE_API_TOKEN = api_token
+    slot_map = {
+        "1": ("CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"),
+        "2": ("CLOUDFLARE_ACCOUNT_ID_2", "CLOUDFLARE_API_TOKEN_2"),
+        "3": ("CLOUDFLARE_ACCOUNT_ID_3", "CLOUDFLARE_API_TOKEN_3"),
+        "user": ("CLOUDFLARE_USER_ACCOUNT_ID", "CLOUDFLARE_USER_API_TOKEN"),
+    }
+    id_var, tok_var = slot_map.get(slot, ("CLOUDFLARE_USER_ACCOUNT_ID", "CLOUDFLARE_USER_API_TOKEN"))
+
+    os.environ[id_var] = account_id
+    os.environ[tok_var] = api_token
+    setattr(settings, id_var, account_id)
+    setattr(settings, tok_var, api_token)
 
     env_file = os.path.join(settings.BASE_DIR, ".env")
     if os.path.exists(env_file):
         try:
             with open(env_file, "r", encoding="utf-8") as f:
                 content = f.read()
-            if "CLOUDFLARE_ACCOUNT_ID=" in content:
-                content = re.sub(r'CLOUDFLARE_ACCOUNT_ID=.*', f'CLOUDFLARE_ACCOUNT_ID={account_id}', content)
+            if f"{id_var}=" in content:
+                content = re.sub(rf'^#?\s*{id_var}=.*', f'{id_var}={account_id}', content, flags=re.MULTILINE)
             else:
-                content += f"\nCLOUDFLARE_ACCOUNT_ID={account_id}\n"
-            if "CLOUDFLARE_API_TOKEN=" in content:
-                content = re.sub(r'CLOUDFLARE_API_TOKEN=.*', f'CLOUDFLARE_API_TOKEN={api_token}', content)
+                content += f"\n{id_var}={account_id}\n"
+            if f"{tok_var}=" in content:
+                content = re.sub(rf'^#?\s*{tok_var}=.*', f'{tok_var}={api_token}', content, flags=re.MULTILINE)
             else:
-                content += f"CLOUDFLARE_API_TOKEN={api_token}\n"
+                content += f"{tok_var}={api_token}\n"
             with open(env_file, "w", encoding="utf-8") as f:
                 f.write(content)
         except Exception:
             pass
 
+    accounts = image_agent.get_cloudflare_accounts()
     return {
         "status": "success",
-        "configured": bool(account_id and api_token),
-        "message": "Cloudflare Workers AI credentials updated successfully."
+        "configured": len(accounts) > 0,
+        "accounts_configured": len(accounts),
+        "message": f"Cloudflare {slot.upper()} credentials saved! ({len(accounts)} active failover account(s))"
     }
 
-# Replicate Status & Configuration
+# Video Providers Status & Configuration (deAPI, LTX API, Replicate)
+@app.get("/api/v1/video-providers/status")
+def get_video_providers_status():
+    """Returns connected status for all interconnected Video Agent providers."""
+    from app.services.video_providers_service import video_providers_service
+    deapi_key = video_providers_service.get_deapi_key()
+    ltx_key = video_providers_service.get_ltx_key()
+    rep_key = os.getenv("REPLICATE_API_TOKEN", "").strip()
+
+    def mask(k):
+        return (k[:6] + "..." + k[-4:]) if len(k) > 10 else ("Configured" if k else "")
+
+    providers = {
+        "deapi": {"configured": video_providers_service.is_deapi_configured(), "preview": mask(deapi_key), "model": "Ltx2_5_22B_Dist_INT8"},
+        "ltx": {"configured": video_providers_service.is_ltx_configured(), "preview": mask(ltx_key), "model": "ltx-2-fast"},
+        "replicate": {"configured": replicate_service.is_configured(), "preview": mask(rep_key), "model": "LTX-Video"},
+    }
+    any_conf = any(p["configured"] for p in providers.values())
+    return {"configured": any_conf, "providers": providers}
+
+@app.post("/api/v1/video-providers/config")
+def update_video_provider_config(payload: VideoProviderConfigPayload):
+    """Saves an API key for deAPI, LTX API, or Replicate."""
+    from app.services.video_providers_service import video_providers_service
+    prov = payload.provider.strip().lower()
+    key = payload.api_key.strip()
+    if not key or "..." in key or "***" in key:
+        raise HTTPException(status_code=400, detail="Please enter a valid API key.")
+
+    var_map = {
+        "deapi": "DEAPI_API_KEY",
+        "ltx": "LTX_API_KEY",
+        "replicate": "REPLICATE_API_TOKEN"
+    }
+    if prov not in var_map:
+        raise HTTPException(status_code=400, detail="Unknown provider")
+
+    env_var = var_map[prov]
+    os.environ[env_var] = key
+    setattr(settings, env_var, key)
+    if prov == "replicate":
+        replicate_service.api_token = key
+
+    env_file = os.path.join(settings.BASE_DIR, ".env")
+    if os.path.exists(env_file):
+        try:
+            with open(env_file, "r", encoding="utf-8") as f:
+                content = f.read()
+            if f"{env_var}=" in content:
+                content = re.sub(rf'^{env_var}=.*', f'{env_var}={key}', content, flags=re.MULTILINE)
+            else:
+                content += f"\n{env_var}={key}\n"
+            with open(env_file, "w", encoding="utf-8") as f:
+                f.write(content)
+        except Exception:
+            pass
+
+    return get_video_providers_status()
+
+# Replicate Status & Configuration (kept for compatibility)
 @app.get("/api/v1/replicate/status")
 def get_replicate_status():
-    """Returns whether Replicate credentials are configured."""
-    is_conf = replicate_service.is_configured()
+    """Returns whether any Video Agent AI provider (deAPI, LTX, or Replicate) is configured."""
+    from app.services.video_providers_service import video_providers_service
+    is_conf = (
+        video_providers_service.is_deapi_configured()
+        or video_providers_service.is_ltx_configured()
+        or replicate_service.is_configured()
+    )
     token = os.getenv("REPLICATE_API_TOKEN", "").strip()
     masked = (token[:6] + "..." + token[-4:]) if len(token) > 10 else ("Configured" if is_conf else "")
     return {

@@ -43,7 +43,7 @@ class ImageAgent:
         used_provider = None
         errors = []
 
-        # 1. Try Cloudflare Workers AI FLUX (Free daily quota)
+        # 1. Try Cloudflare Workers AI FLUX (Multi-Account Rotation: Accounts 1, 2, 3 + User Manual Slot)
         try:
             img_bytes = self._try_cloudflare_flux(prompt, scene_idx)
             if img_bytes:
@@ -52,7 +52,17 @@ class ImageAgent:
             errors.append(f"Cloudflare: {e}")
             self._log(f"Cloudflare notice on scene {scene_idx}: {e}")
 
-        # 2. Try Replicate FLUX
+        # 2. Try deAPI Text-to-Image if all Cloudflare accounts are exhausted
+        if not img_bytes:
+            try:
+                img_bytes = self._try_deapi_txt2img(prompt, scene_idx)
+                if img_bytes:
+                    used_provider = "deapi_txt2img"
+            except Exception as e:
+                errors.append(f"deAPI: {e}")
+                self._log(f"deAPI image notice on scene {scene_idx}: {e}")
+
+        # 3. Try Replicate FLUX
         if not img_bytes:
             try:
                 img_bytes = self._try_replicate_flux(prompt, scene_idx)
@@ -103,67 +113,132 @@ class ImageAgent:
         s = re.sub(r',\s*,+', ', ', s)
         return s.strip()
 
+    def get_cloudflare_accounts(self) -> List[Dict[str, str]]:
+        """Returns all configured Cloudflare accounts in rotation order (Slots 1, 2, 3 + User Manual Slot)."""
+        from dotenv import load_dotenv
+        env_file = os.path.join(settings.BASE_DIR, ".env")
+        if os.path.exists(env_file):
+            load_dotenv(env_file, override=False)
+
+        slots = [
+            ("Account 1", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"),
+            ("Account 2", "CLOUDFLARE_ACCOUNT_ID_2", "CLOUDFLARE_API_TOKEN_2"),
+            ("Account 3", "CLOUDFLARE_ACCOUNT_ID_3", "CLOUDFLARE_API_TOKEN_3"),
+            ("User Manual Account", "CLOUDFLARE_USER_ACCOUNT_ID", "CLOUDFLARE_USER_API_TOKEN"),
+        ]
+        accounts = []
+        seen_ids = set()
+        for label, id_key, tok_key in slots:
+            acc_id = os.getenv(id_key, "").strip() or getattr(settings, id_key, "").strip()
+            tok = os.getenv(tok_key, "").strip() or getattr(settings, tok_key, "").strip()
+            if acc_id and tok and (acc_id, tok) not in seen_ids:
+                seen_ids.add((acc_id, tok))
+                accounts.append({"label": label, "account_id": acc_id, "api_token": tok})
+        return accounts
+
     def _try_cloudflare_flux(self, prompt: str, scene_idx: int) -> Optional[bytes]:
         """
-        Renders a 16:9 FLUX.1-schnell image via Cloudflare Workers AI (10,000 free neurons/day).
+        Renders a 16:9 FLUX.1-schnell image via Cloudflare Workers AI.
+        Automatically rotates across up to 3 configured accounts + user manual key if any hits quota/auth limits.
         """
-        account_id = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip() or getattr(settings, "CLOUDFLARE_ACCOUNT_ID", "").strip()
-        api_token = os.getenv("CLOUDFLARE_API_TOKEN", "").strip() or getattr(settings, "CLOUDFLARE_API_TOKEN", "").strip()
-
-        # Dynamically reload .env if empty to catch credentials added while server is running
-        if not account_id or not api_token:
-            from dotenv import load_dotenv
-            env_file = os.path.join(settings.BASE_DIR, ".env")
-            if os.path.exists(env_file):
-                load_dotenv(env_file, override=True)
-                account_id = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
-                api_token = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
-
-        if not account_id or not api_token:
+        accounts = self.get_cloudflare_accounts()
+        if not accounts:
             return None
-
-        self._log(f"Generating Scene {scene_idx} via Cloudflare Workers AI ({self.CLOUDFLARE_FLUX_MODEL})...")
 
         # Automatically sanitize prompt upfront to prevent Cloudflare safety false-positives
         clean_prompt = self._sanitize_prompt_for_safety(prompt.strip())
         if "16:9" not in clean_prompt and "widescreen" not in clean_prompt.lower():
             clean_prompt = f"{clean_prompt}, 16:9 widescreen composition, realistic educational photography, clean, sharp focus, no text, no words"
 
-        url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{self.CLOUDFLARE_FLUX_MODEL}"
-        headers = {
-            "Authorization": f"Bearer {api_token}",
-            "Content-Type": "application/json"
-        }
-        payload = {
-            "prompt": clean_prompt,
-            "steps": 4
-        }
+        for acc in accounts:
+            label = acc["label"]
+            account_id = acc["account_id"]
+            api_token = acc["api_token"]
+            self._log(f"Generating Scene {scene_idx} via Cloudflare {label} ({self.CLOUDFLARE_FLUX_MODEL})...")
 
-        try:
-            res = requests.post(url, headers=headers, json=payload, timeout=75)
-            if res.status_code == 200:
-                data = res.json()
-                b64_img = data.get("result", {}).get("image")
-                if b64_img:
-                    return base64.b64decode(b64_img)
-            elif res.status_code == 400 and "NSFW" in res.text:
-                self._log(f"Cloudflare safety false-positive on scene {scene_idx}. Auto-sanitizing prompt and retrying...")
-                sanitized_prompt = self._sanitize_prompt_for_safety(clean_prompt)
-                self._log(f"Scene {scene_idx} sanitized retry prompt: {sanitized_prompt[:90]}...")
-                retry_res = requests.post(url, headers=headers, json={"prompt": sanitized_prompt, "steps": 4}, timeout=75)
-                if retry_res.status_code == 200:
-                    data = retry_res.json()
+            url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{self.CLOUDFLARE_FLUX_MODEL}"
+            headers = {
+                "Authorization": f"Bearer {api_token}",
+                "Content-Type": "application/json"
+            }
+            payload = {
+                "prompt": clean_prompt,
+                "steps": 4
+            }
+
+            try:
+                res = requests.post(url, headers=headers, json=payload, timeout=75)
+                if res.status_code == 200:
+                    data = res.json()
                     b64_img = data.get("result", {}).get("image")
                     if b64_img:
-                        self._log(f"Scene {scene_idx} successfully recovered via sanitized prompt!")
                         return base64.b64decode(b64_img)
+                elif res.status_code == 400 and "NSFW" in res.text:
+                    self._log(f"Cloudflare safety false-positive on scene {scene_idx} ({label}). Auto-sanitizing prompt and retrying...")
+                    sanitized_prompt = self._sanitize_prompt_for_safety(clean_prompt)
+                    retry_res = requests.post(url, headers=headers, json={"prompt": sanitized_prompt, "steps": 4}, timeout=75)
+                    if retry_res.status_code == 200:
+                        data = retry_res.json()
+                        b64_img = data.get("result", {}).get("image")
+                        if b64_img:
+                            self._log(f"Scene {scene_idx} successfully recovered via sanitized prompt ({label})!")
+                            return base64.b64decode(b64_img)
+                    self._log(f"Cloudflare {label} retry failed (HTTP {retry_res.status_code}), checking next account...")
                 else:
-                    self._log(f"Cloudflare sanitized retry failed (HTTP {retry_res.status_code}): {retry_res.text[:120]}")
-            else:
-                self._log(f"Cloudflare HTTP {res.status_code}: {res.text[:120]}")
-        except Exception as e:
-            self._log(f"Cloudflare Workers AI notice on scene {scene_idx}: {e}")
+                    self._log(f"Cloudflare {label} HTTP {res.status_code}: {res.text[:120]} -> rotating to next account...")
+            except Exception as e:
+                self._log(f"Cloudflare {label} notice on scene {scene_idx}: {e} -> rotating...")
 
+        return None
+
+    def _try_deapi_txt2img(self, prompt: str, scene_idx: int) -> Optional[bytes]:
+        """Fallback image generation via deAPI when all Cloudflare accounts are exhausted."""
+        from app.services.video_providers_service import video_providers_service
+        api_key = video_providers_service.get_deapi_key()
+        if not api_key:
+            return None
+
+        self._log(f"Generating Scene {scene_idx} via deAPI fallback (ZAnimeDistill_8Step_INT8)...")
+        headers = {"Authorization": f"Bearer {api_key}", "Accept": "application/json"}
+        payload = {
+            "model": "ZAnimeDistill_8Step_INT8",
+            "prompt": self._sanitize_prompt_for_safety(prompt.strip()),
+            "width": 1024,
+            "height": 576,
+            "steps": 8,
+            "seed": -1
+        }
+        try:
+            res = requests.post("https://api.deapi.ai/api/v1/client/txt2img", headers=headers, json=payload, timeout=45)
+            if res.status_code not in [200, 201, 202]:
+                self._log(f"deAPI txt2img HTTP {res.status_code}: {res.text[:140]}")
+                return None
+            data = res.json()
+            req_id = data.get("request_id") or data.get("data", {}).get("request_id") or data.get("id")
+            if not req_id:
+                return None
+            start_t = time.time()
+            while time.time() - start_t < 90:
+                time.sleep(2.5)
+                for status_ep in [
+                    f"https://api.deapi.ai/api/v1/client/request-status/{req_id}",
+                    f"https://api.deapi.ai/api/v2/jobs/{req_id}"
+                ]:
+                    p_res = requests.get(status_ep, headers=headers, timeout=15)
+                    if p_res.status_code == 200:
+                        p_data = p_res.json().get("data", p_res.json())
+                        status = str(p_data.get("status", "")).lower()
+                        if status in ["done", "completed", "succeeded"]:
+                            img_url = p_data.get("result_url") or p_data.get("image_url") or p_data.get("output_url")
+                            if img_url:
+                                r_img = requests.get(img_url, timeout=30)
+                                if r_img.status_code == 200:
+                                    return r_img.content
+                        elif status in ["failed", "error", "canceled"]:
+                            return None
+                        break
+        except Exception as e:
+            self._log(f"deAPI txt2img notice: {e}")
         return None
 
     def _try_replicate_flux(self, prompt: str, scene_idx: int) -> Optional[bytes]:

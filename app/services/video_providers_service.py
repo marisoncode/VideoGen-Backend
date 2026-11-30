@@ -1,0 +1,192 @@
+import os
+import time
+import base64
+import requests
+from typing import Optional
+from app.core.config import settings
+
+
+class VideoProvidersService:
+    """
+    Interconnected Multi-Provider AI Video Animation Service:
+    1. deAPI (LTX-2.5 22B / MiniMax H3)
+    2. LTX API (api.ltx.video)
+    """
+
+    def _log(self, provider: str, msg: str):
+        log_path = os.path.join(settings.STORAGE_DIR, "video_providers.log")
+        timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        entry = f"[{timestamp}] [{provider}] {msg}\n"
+        print(f"[{provider}] {msg}")
+        try:
+            with open(log_path, "a", encoding="utf-8") as f:
+                f.write(entry)
+        except Exception:
+            pass
+
+    @staticmethod
+    def get_deapi_key() -> str:
+        return (
+            os.getenv("DEAPI_API_KEY", "").strip()
+            or os.getenv("deAPI_Key", "").strip()
+            or getattr(settings, "DEAPI_API_KEY", "").strip()
+        )
+
+    @staticmethod
+    def get_ltx_key() -> str:
+        return (
+            os.getenv("LTX_API_KEY", "").strip()
+            or getattr(settings, "LTX_API_KEY", "").strip()
+        )
+
+    def is_deapi_configured(self) -> bool:
+        k = self.get_deapi_key()
+        return bool(k and len(k) > 10)
+
+    def is_ltx_configured(self) -> bool:
+        k = self.get_ltx_key()
+        return bool(k and len(k) > 10)
+
+    def try_deapi_img2video(
+        self,
+        image_path: str,
+        motion_prompt: str,
+        duration_sec: int = 3,
+        output_dir: Optional[str] = None
+    ) -> Optional[str]:
+        """Animates a keyframe using deAPI LTX-2.5 22B (or MiniMax H3 fallback)."""
+        api_key = self.get_deapi_key()
+        if not api_key or not os.path.exists(image_path):
+            return None
+
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Accept": "application/json"
+        }
+
+        enhanced_prompt = motion_prompt.strip() or "gentle natural character movement, soft blinking, warm smile, smooth cinematic motion"
+        out_folder = output_dir or os.path.join(settings.BASE_DIR, "storage", "visual_cache", "deapi_clips")
+        os.makedirs(out_folder, exist_ok=True)
+
+        frames = min(145, max(49, int(duration_sec) * 24))
+        for model_slug in ["Ltx2_5_22B_Dist_INT8", "MiniMaxH3_33B_Turbo_INT8"]:
+            try:
+                self._log("deAPI", f"Submitting img2video with model={model_slug}...")
+                with open(image_path, "rb") as img_f:
+                    files = {
+                        "first_frame_image": (os.path.basename(image_path), img_f, "image/jpeg"),
+                        "model": (None, model_slug),
+                        "prompt": (None, enhanced_prompt),
+                        "width": (None, "1024"),
+                        "height": (None, "576"),
+                        "frames": (None, str(frames)),
+                        "fps": (None, "24"),
+                        "seed": (None, "-1"),
+                    }
+                    res = requests.post(
+                        "https://api.deapi.ai/api/v1/client/img2video",
+                        headers=headers,
+                        files=files,
+                        timeout=60
+                    )
+
+                if res.status_code not in [200, 201, 202]:
+                    self._log("deAPI", f"{model_slug} HTTP {res.status_code}: {res.text[:180]}")
+                    continue
+
+                data = res.json()
+                req_id = data.get("request_id") or data.get("data", {}).get("request_id") or data.get("id")
+                if not req_id:
+                    self._log("deAPI", f"No request_id returned: {data}")
+                    continue
+
+                self._log("deAPI", f"Job queued ({req_id}). Polling for completion...")
+                start_t = time.time()
+                while time.time() - start_t < 240:
+                    time.sleep(4)
+                    for status_ep in [
+                        f"https://api.deapi.ai/api/v1/client/request-status/{req_id}",
+                        f"https://api.deapi.ai/api/v2/jobs/{req_id}"
+                    ]:
+                        p_res = requests.get(status_ep, headers=headers, timeout=20)
+                        if p_res.status_code == 200:
+                            p_json = p_res.json()
+                            p_data = p_json.get("data", p_json)
+                            status = str(p_data.get("status", "")).lower()
+                            if status in ["done", "completed", "succeeded"]:
+                                vid_url = p_data.get("result_url") or p_data.get("video_url") or p_data.get("output_url")
+                                if vid_url:
+                                    local_mp4 = os.path.join(out_folder, f"deapi_{req_id}.mp4")
+                                    v_res = requests.get(vid_url, stream=True, timeout=120)
+                                    with open(local_mp4, "wb") as out_f:
+                                        for chunk in v_res.iter_content(chunk_size=8192):
+                                            if chunk:
+                                                out_f.write(chunk)
+                                    self._log("deAPI", f"Saved animated clip: {local_mp4}")
+                                    return local_mp4
+                            elif status in ["failed", "error", "canceled"]:
+                                self._log("deAPI", f"Job {req_id} failed: {p_data}")
+                                break
+                            break
+            except Exception as e:
+                self._log("deAPI", f"{model_slug} notice: {e}")
+
+        return None
+
+    def try_ltx_img2video(
+        self,
+        image_path: str,
+        motion_prompt: str,
+        duration_sec: int = 5,
+        output_dir: Optional[str] = None
+    ) -> Optional[str]:
+        """Animates a keyframe using Lightricks LTX API (api.ltx.video)."""
+        api_key = self.get_ltx_key()
+        if not api_key or not os.path.exists(image_path):
+            return None
+
+        out_folder = output_dir or os.path.join(settings.BASE_DIR, "storage", "visual_cache", "ltx_clips")
+        os.makedirs(out_folder, exist_ok=True)
+
+        ext = os.path.splitext(image_path)[1].lower()
+        mime = "image/png" if ext == ".png" else "image/jpeg"
+        with open(image_path, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode("utf-8")
+        data_uri = f"data:{mime};base64,{b64}"
+
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json"
+        }
+        payload = {
+            "image_uri": data_uri,
+            "prompt": motion_prompt.strip() or "gentle natural character animation, soft eye blinking, warm smile",
+            "model": "ltx-2-fast",
+            "duration": min(10, max(6, int(duration_sec))),
+            "resolution": "1920x1080",
+            "fps": 25
+        }
+
+        try:
+            self._log("LTX-API", "Submitting image-to-video request to api.ltx.video...")
+            res = requests.post(
+                "https://api.ltx.video/v1/image-to-video",
+                headers=headers,
+                json=payload,
+                timeout=120
+            )
+            if res.status_code == 200 and res.headers.get("content-type", "").startswith("video/"):
+                local_mp4 = os.path.join(out_folder, f"ltx_{int(time.time()*1000)}.mp4")
+                with open(local_mp4, "wb") as f:
+                    f.write(res.content)
+                self._log("LTX-API", f"Saved animated clip: {local_mp4}")
+                return local_mp4
+
+            self._log("LTX-API", f"HTTP {res.status_code}: {res.text[:180]}")
+        except Exception as e:
+            self._log("LTX-API", f"Notice: {e}")
+
+        return None
+
+
+video_providers_service = VideoProvidersService()

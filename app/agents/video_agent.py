@@ -2,14 +2,15 @@ import os
 from typing import List, Dict, Any, Optional
 from app.services.video_service import video_service
 from app.services.replicate_service import replicate_service
+from app.services.video_providers_service import video_providers_service
 
 class VideoAgent:
     """
-    Dedicated Video Animation & Assembly Agent:
-    - Renders lifelike character animations with facial expressions via Replicate LTX-Video.
-    - Applies smooth 1080p cinematic camera movements (Ken Burns) when camera motion is selected.
-    - Burns sentence-timed subtitles with precise styling.
-    - Concatenates scene clips into the finalized 1080p Full HD MP4.
+    Dedicated Video Animation & Assembly Agent with Interconnected Multi-Provider Failover:
+    1. deAPI (LTX-2.5 22B / MiniMax H3)
+    2. LTX API (api.ltx.video)
+    3. Replicate (LTX-Video)
+    4. FFmpeg 1080p Camera Motion (0-credit local failsafe)
     """
 
     def animate_or_motion_clip(
@@ -34,8 +35,36 @@ class VideoAgent:
         animation_clip = None
         method_used = "camera_motion"
 
-        # 1. Try Replicate LTX-Video if configured
-        if image_path and motion_prompt and replicate_service.is_configured():
+        # 1. Try deAPI (LTX-2.5 22B / MiniMax H3) if configured
+        if not animation_clip and image_path and motion_prompt and video_providers_service.is_deapi_configured():
+            try:
+                deapi_clip = video_providers_service.try_deapi_img2video(
+                    image_path=image_path,
+                    motion_prompt=motion_prompt,
+                    duration_sec=int(dur)
+                )
+                if deapi_clip and os.path.exists(deapi_clip):
+                    animation_clip = deapi_clip
+                    method_used = "deapi_video_animation"
+            except Exception as e:
+                print(f"[VideoAgent] deAPI animation notice on scene {scene_index + 1}: {e}")
+
+        # 2. Try LTX API (api.ltx.video) if configured
+        if not animation_clip and image_path and motion_prompt and video_providers_service.is_ltx_configured():
+            try:
+                ltx_clip = video_providers_service.try_ltx_img2video(
+                    image_path=image_path,
+                    motion_prompt=motion_prompt,
+                    duration_sec=int(dur)
+                )
+                if ltx_clip and os.path.exists(ltx_clip):
+                    animation_clip = ltx_clip
+                    method_used = "ltx_video_animation"
+            except Exception as e:
+                print(f"[VideoAgent] LTX API notice on scene {scene_index + 1}: {e}")
+
+        # 3. Try Replicate LTX-Video if configured
+        if not animation_clip and image_path and motion_prompt and replicate_service.is_configured():
             try:
                 replicate_clip = replicate_service.animate_character(
                     image_path=image_path,

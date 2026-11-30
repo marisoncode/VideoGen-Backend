@@ -24,7 +24,15 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: str = ""
     CLOUDFLARE_ACCOUNT_ID: str = ""
     CLOUDFLARE_API_TOKEN: str = ""
+    CLOUDFLARE_ACCOUNT_ID_2: str = ""
+    CLOUDFLARE_API_TOKEN_2: str = ""
+    CLOUDFLARE_ACCOUNT_ID_3: str = ""
+    CLOUDFLARE_API_TOKEN_3: str = ""
+    CLOUDFLARE_USER_ACCOUNT_ID: str = ""
+    CLOUDFLARE_USER_API_TOKEN: str = ""
     REPLICATE_API_TOKEN: str = ""
+    DEAPI_API_KEY: str = ""
+    LTX_API_KEY: str = ""
 
     # Default Voice
     DEFAULT_VOICE: str = "Reference Voice Clone (100% Match)"
