@@ -8,13 +8,11 @@ from app.core.config import settings
 class ImageAgent:
     """
     Dedicated AI Image Generation Agent:
-    - Primary: Cloudflare Workers AI (@cf/black-forest-labs/flux-1-schnell, 10,000 free neurons/day).
-    - Secondary: Replicate FLUX.1-schnell for fast, 16:9 widescreen educational visuals.
+    - Uses Cloudflare Workers AI (@cf/black-forest-labs/flux-1-schnell, 10,000 free neurons/day per account).
+    - Automatically rotates across Accounts 1, 2, 3 and any User Manual Account.
     - Prevents redundant regeneration if scene image already exists or was uploaded.
     """
 
-    REPLICATE_FLUX_MODEL = "black-forest-labs/flux-schnell"
-    REPLICATE_FLUX_VERSION = "c846a69991daf4c0e5d016514849d14ee5b2e6846ce6b9d6f21369e564cfe51e"
     CLOUDFLARE_FLUX_MODEL = "@cf/black-forest-labs/flux-1-schnell"
 
     def __init__(self):
@@ -34,16 +32,15 @@ class ImageAgent:
 
     def generate_scene_image(self, prompt: str, scene_idx: int = 1, provider: Optional[str] = None) -> Dict[str, Any]:
         """
-        Renders a dedicated 16:9 scene visual:
-        1. Cloudflare Workers AI FLUX (Free 10,000 neurons/day)
-        2. Replicate FLUX.1-schnell
+        Renders a dedicated 16:9 scene visual using Cloudflare Workers AI FLUX
+        (rotating across Accounts 1, 2, 3 + User Manual Account).
         """
         timestamp = int(time.time() * 1000)
         img_bytes = None
         used_provider = None
         errors = []
 
-        # 1. Try Cloudflare Workers AI FLUX (Multi-Account Rotation: Accounts 1, 2, 3 + User Manual Slot)
+        # Try Cloudflare Workers AI FLUX (Multi-Account Rotation: Accounts 1, 2, 3 + User Manual Slot)
         try:
             img_bytes = self._try_cloudflare_flux(prompt, scene_idx)
             if img_bytes:
@@ -51,26 +48,6 @@ class ImageAgent:
         except Exception as e:
             errors.append(f"Cloudflare: {e}")
             self._log(f"Cloudflare notice on scene {scene_idx}: {e}")
-
-        # 2. Try deAPI Text-to-Image if all Cloudflare accounts are exhausted
-        if not img_bytes:
-            try:
-                img_bytes = self._try_deapi_txt2img(prompt, scene_idx)
-                if img_bytes:
-                    used_provider = "deapi_txt2img"
-            except Exception as e:
-                errors.append(f"deAPI: {e}")
-                self._log(f"deAPI image notice on scene {scene_idx}: {e}")
-
-        # 3. Try Replicate FLUX
-        if not img_bytes:
-            try:
-                img_bytes = self._try_replicate_flux(prompt, scene_idx)
-                if img_bytes:
-                    used_provider = "replicate_flux"
-            except Exception as e:
-                errors.append(f"Replicate: {e}")
-                self._log(f"Replicate notice on scene {scene_idx}: {e}")
 
         if not img_bytes:
             err_summary = "; ".join(errors) if errors else "Image generation unfulfilled."
