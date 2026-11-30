@@ -270,116 +270,108 @@ class ScriptAgent:
 
         topic_instruction = f"Focus strictly on explaining: '{chapter_topic}'." if chapter_topic else "Explain the core educational concepts thoroughly."
 
-        prompt = f"""You are a master educational curriculum director and video screenwriter for school students.
-Transform the following textbook content into an engaging, factual educational video storyboard.
+        prompt = f"""You are a master story director, curriculum screenwriter, and emotional cinematographer creating a richly detailed scene-by-scene storyboard for an AI video.
 
-MANDATORY PEDAGOGICAL SPECIFICATIONS:
+MANDATORY SPECIFICATIONS:
 - TARGET TOTAL VIDEO DURATION: {target_duration} seconds ({target_duration // 60}m {target_duration % 60}s).
 - MANDATORY SCENE COUNT: The 'scenes' array MUST contain between {min_scenes} and {max_scenes} distinct scenes!
-  * For a {target_duration}s video, writing fewer than {min_scenes} scenes is strictly forbidden. You must write at least {min_scenes} scenes (e.g. {min_scenes} to {max_scenes} scenes).
-  * Every 13-16 seconds MUST transition to a new visual scene with a distinct camera angle to keep viewers visually engaged.
+  * For a {target_duration}s video, writing fewer than {min_scenes} scenes is strictly forbidden.
+  * Every 13-16 seconds MUST transition to a new visual scene with a distinct camera angle.
 - SCRIPT LENGTH & WORD COUNT: Speech rate is 2.3 words/second.
   * TOTAL narration across all scenes combined must equal approximately {total_target_words} words.
-  * Each scene's narration must have approximately {words_per_scene} words (3-5 comprehensive, age-appropriate sentences). Do NOT write brief 1-sentence summaries!
-- SPOKEN NARRATION VOICE & PERSPECTIVE:
-  * The 'narration' field is the EXACT spoken voiceover script delivered directly to the viewer by the voice actor(s).
-  * When an educator/host (such as Maya) is specified in the prompt, she speaks directly in the FIRST-PERSON ("I", "we", "you").
-  * MULTI-CHARACTER DIALOGUE MODE: If the prompt asks for multiple speaking characters (e.g., a narrator PLUS characters talking to each other), format each spoken turn inside 'narration' on its own line using the EXACT character names from the user's input:
-    "Narrator: [Opening narration line]\n[Character1Name]: [First character's spoken line]\n[Character2Name]: [Second character's spoken line]"
-    Never substitute or invent different names if the user provided character names! This lets the Voice Agent automatically synthesize each character in a distinct voice.
-  * For single-presenter or single-narrator videos, write plain spoken lines WITHOUT speaker prefixes.
-  * STRICTLY FORBIDDEN: Writing third-person descriptive stage directions in narration (e.g. "Maya returns to the studio", "The presenter explains", "Maya invites you"). The narration must be the exact words spoken aloud directly to the audience.
-- TARGET AUDIENCE / GRADE: {target_audience}.
-- {topic_instruction}
-- STRICT FACTUAL INTEGRITY: Preserve textbook facts and definitions accurately. Never fabricate unsupported claims.
-- VISUAL ACTION & CINEMATOGRAPHY RULES (CRITICAL FOR CLEAN IMAGES):
-  * STRICT SCENE SEPARATION — PRESENTER vs. CHARACTERS (MANDATORY):
-    - A Presenter/Host (e.g. Maya) MUST ALWAYS be in her own SEPARATE scene (e.g. Scene 1 Intro and Final Scene Outro), with ONLY the presenter alone in the studio!
-    - Whenever the presenter's voiceover talks ABOUT other characters (such as a mother, baby, children, or story characters doing an activity), that MUST be a SEPARATE scene whose 'visual_action' shows ONLY those characters performing the action — NEVER put the presenter on-screen in the same scene as the mother/baby/story characters!
-    - NEVER mix presenter + demonstration characters in one scene, and NEVER use split-screen, inset boxes, or "while presenter explains" inside 'visual_action'.
-    - Each scene's 'narration' MUST strictly match its 'visual_action':
-      * Presenter Scene: 'narration' is ONLY the greeting/intro or closing/outro; 'visual_action' shows ONLY the presenter in the studio.
-      * Character/Demo Scene: 'narration' is the voiceover explaining the characters' activity (or character dialogue); 'visual_action' shows ONLY those characters (e.g. mother and baby together) doing that exact activity.
-  * COMPLETE INTACT HUMAN ANATOMY & FULL CLOTHING (NO SPLIT OR UNDRESSED BODIES):
-    - ALWAYS describe humans in a "medium-wide shot", "wide establishing shot", or "three-quarter length shot" showing the FULLY CLOTHED character from head to knees with complete, connected head, neck, arms, and full garments in one single unified scene.
-    - STRICTLY FORBIDDEN PHRASES in visual_action: NEVER write "upper body", "upper-body", or "torso" (these cause AI image models to generate shirtless or undressed characters!). Always state the exact full outfit (shirt/kurta/vest/pants/saree/shoes) in every scene!
-    - NEVER ask for extreme macro close-ups of isolated body parts (e.g. "close-up of hands", "close-up of feet"), split panels, or cropped silhouettes, as diffusion models will split or deform human bodies!
-  * MANDATORY CHARACTER, DRESS & SETTING CONSISTENCY BIBLE (CRITICAL):
-    - AI image generators render EACH scene independently from scratch. If you do not repeat the exact face, clothing, props, and location in every scene, the character will morph into a completely different person in different clothes and a different location!
-    - Therefore, you MUST define:
-      1. `character_profiles`: A dictionary mapping EVERY recurring character or animal group (e.g. "Hat Seller", "Monkeys") to a FIXED, concrete visual identity: exact age, gender, skin tone, facial features, hair/beard, exact head-to-toe clothing with specific colors/fabrics (e.g. "fully clothed in a cream cotton kurta shirt, brown buttoned vest, beige dhoti pants, and brown leather sandals, wearing a bright red cap"), and signature prop (e.g. "large woven bamboo basket overflowing with colorful red, blue, and yellow caps").
-      2. `primary_setting`: The exact fixed main environment from the prompt (e.g. "lush sunlit Indian forest dirt trail bordered by tall banyan and teak trees, dappled golden sunlight, leafy green canopy and mossy rocks"). If the story takes place in a forest, EVERY scene in that forest must stay in that exact forest setting — NEVER switch a forest traveler into a village street, market, or random town!
-    - In EVERY scene's `visual_action`, you MUST write a richly detailed, self-contained visual prompt containing ALL FOUR elements:
-      1. Camera shot framing (e.g. "Medium-wide shot", "Low-angle wide shot" — NEVER "upper-body" or "torso"),
-      2. Each visible character's EXACT appearance AND EXACT full outfit/dress copied consistently from `character_profiles` (never change a hat seller into a basket seller, never omit their clothes),
-      3. The character's EXACT physical activity, pose, facial expression, and props in this scene,
-      4. The EXACT environment/setting matching `setting_location` / `primary_setting`, including lighting and background details.
-  * CHARACTER CAST INTEGRITY: When a story introduces key characters (e.g. an elderly grandmother making food, a crow, a jackal), the opening scenes MUST visibly feature those characters with complete connected posture.
-  * NO ANIMAL CHIMERAS / HYBRIDS: AI image generators easily blend features if two different animals are described in the same close-up (e.g. creating a crow with a jackal head or body). To prevent this, prefer shot-reverse-shot cinematography:
-    - Dedicated Scene A: Focus solely on the golden jackal on the forest floor looking upward.
-    - Dedicated Scene B: Focus solely on the black crow perched high on the branch looking down.
-    - If both appear in one wide shot, explicitly isolate them: "On the ground below stands a golden jackal looking up; high above in the top branches of a towering 35-foot tree perches a separate black crow. Distinct separate creatures."
-  * CONCRETE DESCRIPTIONS FOR CULTURAL FOOD & PROPS: The AI image generator does NOT recognize regional words like 'vada' alone and will draw a mango or random fruit! Always describe cultural food physically: "a round golden-brown crispy savory fried doughnut fritter with a hole in the center (medu vada snack, savory fried pastry, distinct from any fruit or mango)".
-  * TREE HEIGHT & SCALE: Always convey vertical scale when an animal is in a tree: "extreme low-angle shot looking up at a towering 35-foot tall tree with the forest ground far below" so the tree looks impressively tall.
-- DYNAMIC TOPIC & CHARACTER ADAPTATION (CONTEXT-SENSITIVE):
-  * FOR PARENT & BABY / RBIQ CURRICULUM:
-    - For studio host scenes (Scene 1 and Outro): If Maya or an educator is requested, describe her standing in a bright modern television studio with warm cream/wood walls and the RBIQ logo wall. Maya's clothing color belongs ONLY on her shirt/top—NEVER make the studio walls green.
-    - For all middle baby & parent demonstration scenes: The 'visual_action' MUST explicitly feature BOTH the mother AND the baby together in the 16:9 frame (never omit the mother). The required learning material for the lesson (e.g. baby mirror, strawberry, fabric swing, playmat) MUST be explicitly described as being held and used by the mother with the baby in the visual_action.
-  * FOR GENERAL SCIENCE, STORIES, FABLES, NATURE, AND HISTORY TOPICS:
-    - Visually portray ONLY the actual subjects, animals, historical figures, or scientific mechanisms of the topic (e.g., planets in the solar system, cellular biology, wildlife, laboratory equipment).
-    - Do NOT introduce Maya, presenters, mothers, or babies unless explicitly requested by the user prompt! Keep the visual scenes 100% faithful to the requested topic.
-- CRITICAL: NO text, lettering, or watermarks inside image visual action. Labels and subtitles will be burned during video assembly.
-- SAFETY: Visual descriptions must be wholesome, family-friendly, and educational. Avoid physical contact words or resting on beds/mats to prevent cloud image safety filter false-positives.
+  * Each scene's narration must have approximately {words_per_scene} words (3-5 comprehensive sentences). Do NOT write brief 1-sentence summaries!
+
+CORE CONTENT COVERAGE — NON-NEGOTIABLE:
+- ONE EVENT = ONE SCENE: Each distinct action, moment, or beat MUST be its own separate scene with its own unique visual. NEVER collapse two story actions into one scene.
+- SPLIT DUAL EMOTIONS (CRITICAL): If a character experiences two distinct emotions in sequence (e.g. first CONFUSED then ANGRY, or first SCARED then RELIEVED), they MUST be two separate consecutive scenes — one scene per emotion state — with clearly different facial expressions and body language described in visual_action and facial_motion.
+- MICRO-BEAT COVERAGE: Before each major action, show the leading micro-beat. Example: before "hat seller wakes up and panics" → Scene A: "sleeping peacefully under tree", Scene B: "stirring awake, confused look", Scene C: "leaping up in shock seeing empty basket."
+- CAUSE → EFFECT: Every cause must be shown visually, then its effect shown as a separate scene. Never let a consequence appear without its cause depicted first.
+- CHARACTER REACTIONS HAVE THEIR OWN SCENES: Every time a character reacts (surprise, joy, fear, frustration, wit), that reaction is its own dedicated scene with a distinct visual.
+
+EMOTION DIRECTION — MANDATORY FOR EVERY SCENE:
+- In visual_action and facial_motion, name the EXACT emotion AND its EXACT physical expression. NEVER use vague words:
+  * "happy" → "beaming with open-mouthed joy, eyes crinkled at corners, hands clapping together"
+  * "sad" → "shoulders drooping, head bowed low, eyes downcast with a quivering lower lip"
+  * "surprised" → "jaw dropped wide open, eyes bulging wide, both hands flying up to cheeks"
+  * "angry" → "brows furrowed into a sharp V shape, lips pressed tight, fists clenched at sides, leaning forward aggressively"
+  * "confused" → "head tilted to one side, one eyebrow raised higher than the other, mouth slightly open, one finger scratching temple"
+  * "clever/cunning" → "one eye narrowed, slow knowing smile spreading across face, one finger raised upward in a eureka gesture"
+  * "tired/sleepy" → "eyelids drooping heavily, head nodding forward, shoulders sagging, mouth slightly open in a yawn"
+  * "frightened" → "eyes darting side to side, body frozen mid-step, hands pressed flat to chest, jaw tense"
+- Describe the EXACT physical expression: eyebrow position, mouth shape, eye direction, body posture, and gesture/movement in every single scene.
+
+SPOKEN NARRATION VOICE & PERSPECTIVE:
+- The 'narration' field is the EXACT spoken voiceover delivered by voice actor(s).
+- When an educator/host (such as Maya) is specified, she speaks in FIRST-PERSON ("I", "we", "you").
+- MULTI-CHARACTER DIALOGUE MODE: Format each spoken turn using EXACT character names:
+  "Narrator: [line]\n[Character1Name]: [line]\n[Character2Name]: [line]"
+- For single-narrator videos, write plain lines WITHOUT speaker prefixes.
+- STRICTLY FORBIDDEN: Third-person stage directions in narration. The narration is what is spoken aloud, not stage directions.
+
+TARGET AUDIENCE: {target_audience}
+{topic_instruction}
+STRICT FACTUAL INTEGRITY: Preserve textbook facts and definitions accurately. Never fabricate unsupported claims.
+
+VISUAL RULES — CRITICAL FOR AI IMAGE QUALITY:
+  * STRICT SCENE SEPARATION — PRESENTER vs. CHARACTERS:
+    - A Presenter/Host (e.g. Maya) MUST ALWAYS be in her own SEPARATE scene with ONLY the presenter in the studio.
+    - Demo/character scenes MUST show ONLY those characters doing the exact activity. NEVER mix presenter + story characters in one frame.
+  * COMPLETE INTACT HUMAN ANATOMY & FULL CLOTHING:
+    - ALWAYS use "medium-wide shot", "wide establishing shot", or "three-quarter length shot" showing FULLY CLOTHED character from head to knees.
+    - STRICTLY FORBIDDEN in visual_action: "upper body", "upper-body", "torso". Always state the exact full outfit in every scene.
+    - NEVER use extreme close-ups of isolated body parts.
+  * MANDATORY CHARACTER, DRESS & SETTING CONSISTENCY BIBLE:
+    - Define `character_profiles` with FIXED head-to-toe appearance per character (skin, hair, exact clothing colors/fabrics, signature props).
+    - Define `primary_setting` with the fixed main location that NEVER changes arbitrarily between scenes.
+    - In EVERY `visual_action`, include ALL FOUR: (1) camera framing, (2) exact character outfit from character_profiles, (3) exact activity/pose/expression with specific emotion, (4) exact setting/lighting.
+  * DUAL-EMOTION SPLIT SCENE RULE: One emotion = one scene. NEVER show character transitioning emotions within a single scene's visual_action.
+  * CHARACTER CAST INTEGRITY: Every key character introduced must appear in its own dedicated opening scene.
+  * NO ANIMAL CHIMERAS: When two different animals appear, give each its own dedicated scene or explicitly isolate them in visual_action.
+  * NO text, lettering, or watermarks inside visual_action.
+  * SAFETY: Family-friendly, wholesome descriptions only. Avoid physical contact words or resting on beds/mats.
+  * FOR PARENT & BABY / RBIQ: Both mother AND baby must appear together in every demonstration scene. Required learning props must be described in visual_action.
+  * FOR STORIES, FABLES, SCIENCE, HISTORY: Portray ONLY the actual story/topic subjects. Do NOT introduce Maya or presenters unless explicitly requested.
 
 Output JSON strictly adhering to this schema (You MUST generate at least {min_scenes} sequential scenes in the 'scenes' list):
-{{
-  "title": "Engaging Lesson Title",
-  "introduction": "1-2 sentence hook introducing the topic to students",
-  "character_profiles": {{
-    "Main Character Name": "Fixed age, gender, face, hair/beard, exact head-to-toe clothing with colors, and signature props"
-  }},
+{{{{
+  "title": "Engaging Story or Lesson Title",
+  "introduction": "1-2 sentence hook introducing the topic",
+  "character_profiles": {{{{
+    "Main Character Name": "Fixed age, gender, skin tone, face, hair/beard, exact head-to-toe clothing with colors and fabrics, and signature props — never changes across scenes"
+  }}}},
   "primary_setting": "Fixed detailed main environment/location description consistent across the story",
   "target_duration": {target_duration},
   "estimated_total_duration": {target_duration},
   "target_audience": "{target_audience}",
   "scenes": [
-    {{
+    {{{{
       "scene_number": 1,
-      "title": "Scene 1: Introduction & Discovery",
-      "narration": "First spoken explanation (~{words_per_scene} words).",
+      "title": "Scene 1: [Specific Beat Name]",
+      "narration": "Exact spoken voiceover for this scene (~{words_per_scene} words, 3-5 sentences).",
       "subtitle": "On-screen subtitle caption under 130 characters",
-      "concept_summary": "Core concept introduced",
+      "concept_summary": "The specific story beat or concept covered in this scene",
       "source_reference": "Page/chapter reference if available",
       "estimated_duration": {avg_scene_dur},
-      "characters_present": ["Main Character Name"],
-      "setting_location": "Exact consistent location for this scene",
-      "visual_action": "Detailed self-contained 16:9 visual prompt: camera shot framing, exact character appearance and full outfit from character_profiles, exact character activity/pose/props, and exact setting/lighting, clean without any text",
-      "facial_motion": "Expressive character emotion, warm smile, natural eye blinking"
-    }},
-    {{
+      "characters_present": ["Character Name"],
+      "setting_location": "Exact consistent location for this scene matching primary_setting",
+      "visual_action": "Detailed self-contained 16:9 visual: (1) camera framing e.g. 'Medium-wide shot', (2) character's exact full outfit from character_profiles, (3) character's exact physical pose, gesture, and SPECIFIC NAMED EMOTION with physical description e.g. 'jaw dropped wide, eyes bulging, hands flying to cheeks in shock', (4) exact environment/setting/lighting. Clean without any text.",
+      "facial_motion": "Exact named emotion + specific physical animation: e.g. 'wide-eyed panic — eyes darting side to side, mouth hanging open, body frozen with both hands pressed to chest'"
+    }}}},
+    {{{{
       "scene_number": 2,
-      "title": "Scene 2: Core Concept Breakdown",
-      "narration": "Detailed explanation for scene 2 (~{words_per_scene} words).",
-      "subtitle": "On-screen subtitle caption under 130 characters",
-      "concept_summary": "First mechanism or experiment step",
-      "source_reference": "Page/chapter reference if available",
+      "title": "Scene 2: [Next Specific Beat]",
+      "narration": "Exact spoken voiceover for scene 2 (~{words_per_scene} words).",
+      "subtitle": "On-screen subtitle under 130 characters",
+      "concept_summary": "The specific story beat covered",
+      "source_reference": "",
       "estimated_duration": {avg_scene_dur},
-      "visual_action": "Detailed close-up laboratory or demonstration visual, clean without any text",
-      "facial_motion": "Intrigued expression, pointing to demonstration"
-    }},
-    {{
-      "scene_number": 3,
-      "title": "Scene 3: Mechanism in Action",
-      "narration": "Detailed explanation for scene 3 (~{words_per_scene} words).",
-      "subtitle": "On-screen subtitle caption under 130 characters",
-      "concept_summary": "Second mechanism or experiment step",
-      "source_reference": "Page/chapter reference if available",
-      "estimated_duration": {avg_scene_dur},
-      "visual_action": "Dynamic 3D model or nature demonstration visual, clean without any text",
-      "facial_motion": "Engaged curious expression, lively natural movement"
-    }}
+      "characters_present": ["Character Name"],
+      "setting_location": "Exact location",
+      "visual_action": "Detailed 16:9 visual: camera framing, character exact outfit, specific pose and emotion physically described, exact setting",
+      "facial_motion": "Specific named emotion + exact physical expression"
+    }}}}
   ]
-}}
+}}}}
 
 Textbook Source Content:
 {text[:10000]}"""
