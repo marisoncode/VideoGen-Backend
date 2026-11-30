@@ -8,11 +8,12 @@ class VideoAgent:
     """
     Dedicated Video Animation & Assembly Agent with Interconnected Multi-Provider Failover:
     1. WaveSpeed AI (Wan 2.1 / LTX-Video)
-    2. SiliconFlow (Wan 2.2 / Wan 2.1 I2V)
-    3. deAPI (LTX-2.5 22B / MiniMax H3)
-    4. LTX API (api.ltx.video)
-    5. Replicate (LTX-Video)
-    6. FFmpeg 1080p Camera Motion (0-credit local failsafe)
+    2. Kie.ai (Kling 2.6 / Wan 2.2)
+    3. SiliconFlow (Wan 2.2 / Wan 2.1 I2V)
+    4. deAPI (LTX-2.5 22B / MiniMax H3)
+    5. LTX API (api.ltx.video)
+    6. Replicate (LTX-Video)
+    7. FFmpeg 1080p Camera Motion (0-credit local failsafe)
     """
 
     def animate_or_motion_clip(
@@ -51,7 +52,21 @@ class VideoAgent:
             except Exception as e:
                 print(f"[VideoAgent] WaveSpeed animation notice on scene {scene_index + 1}: {e}")
 
-        # 2. Try SiliconFlow (Wan 2.2 / Wan 2.1) if configured
+        # 2. Try Kie.ai (Kling 2.6 / Wan 2.2) if configured
+        if not animation_clip and image_path and motion_prompt and video_providers_service.is_kie_configured():
+            try:
+                kie_clip = video_providers_service.try_kie_img2video(
+                    image_path=image_path,
+                    motion_prompt=motion_prompt,
+                    duration_sec=int(dur)
+                )
+                if kie_clip and os.path.exists(kie_clip):
+                    animation_clip = kie_clip
+                    method_used = "kie_video_animation"
+            except Exception as e:
+                print(f"[VideoAgent] Kie.ai animation notice on scene {scene_index + 1}: {e}")
+
+        # 3. Try SiliconFlow (Wan 2.2 / Wan 2.1) if configured
         if not animation_clip and image_path and motion_prompt and video_providers_service.is_siliconflow_configured():
             try:
                 sf_clip = video_providers_service.try_siliconflow_img2video(

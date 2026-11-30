@@ -53,6 +53,13 @@ class VideoProvidersService:
             or getattr(settings, "SILICONFLOW_API_KEY", "").strip()
         )
 
+    @staticmethod
+    def get_kie_key() -> str:
+        return (
+            os.getenv("KIE_API_KEY", "").strip()
+            or getattr(settings, "KIE_API_KEY", "").strip()
+        )
+
     def is_deapi_configured(self) -> bool:
         k = self.get_deapi_key()
         return bool(k and len(k) > 10)
@@ -67,6 +74,10 @@ class VideoProvidersService:
 
     def is_siliconflow_configured(self) -> bool:
         k = self.get_siliconflow_key()
+        return bool(k and len(k) > 10)
+
+    def is_kie_configured(self) -> bool:
+        k = self.get_kie_key()
         return bool(k and len(k) > 10)
 
     def try_deapi_img2video(
@@ -367,6 +378,117 @@ class VideoProvidersService:
                             break
             except Exception as e:
                 self._log("SiliconFlow", f"{model_name} notice: {e}")
+
+        return None
+
+    def try_kie_img2video(
+        self,
+        image_path: str,
+        motion_prompt: str,
+        duration_sec: int = 5,
+        output_dir: Optional[str] = None
+    ) -> Optional[str]:
+        """Animates a keyframe using Kie.ai API (Kling / Wan)."""
+        api_key = self.get_kie_key()
+        if not api_key or not os.path.exists(image_path):
+            return None
+
+        out_folder = output_dir or os.path.join(settings.BASE_DIR, "storage", "visual_cache", "kie_clips")
+        os.makedirs(out_folder, exist_ok=True)
+
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json"
+        }
+
+        # Upload local image to Kie temporary file storage to get a reachable image_url
+        ext = os.path.splitext(image_path)[1].lower()
+        mime = "image/png" if ext == ".png" else "image/jpeg"
+        with open(image_path, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode("utf-8")
+        data_uri = f"data:{mime};base64,{b64}"
+
+        image_url = None
+        try:
+            up_res = requests.post(
+                "https://kieai.redpandaai.co/api/file-base64-upload",
+                headers=headers,
+                json={
+                    "base64Data": data_uri,
+                    "uploadPath": "miway-frames",
+                    "fileName": os.path.basename(image_path)
+                },
+                timeout=30
+            )
+            if up_res.status_code == 200:
+                up_json = up_res.json()
+                image_url = up_json.get("data", {}).get("downloadUrl") or up_json.get("data", {}).get("fileUrl")
+        except Exception as e:
+            self._log("Kie.ai", f"File upload notice: {e}")
+
+        if not image_url:
+            image_url = data_uri
+
+        enhanced_prompt = motion_prompt.strip() or "gentle natural character movement, soft blinking, warm smile, smooth cinematic motion"
+        dur_str = "5" if duration_sec <= 6 else "10"
+
+        for model_slug in ["kling-2.6/image-to-video", "wan/2-2-a14b-image-to-video-turbo"]:
+            try:
+                self._log("Kie.ai", f"Creating task with {model_slug}...")
+                res = requests.post(
+                    "https://api.kie.ai/api/v1/jobs/createTask",
+                    headers=headers,
+                    json={
+                        "model": model_slug,
+                        "input": {
+                            "prompt": enhanced_prompt,
+                            "image_url": image_url,
+                            "duration": dur_str,
+                            "aspect_ratio": "16:9"
+                        }
+                    },
+                    timeout=45
+                )
+                res_json = res.json() if res.status_code == 200 else {}
+                if res.status_code != 200 or res_json.get("code") != 200:
+                    self._log("Kie.ai", f"{model_slug} HTTP {res.status_code}: {res.text[:160]}")
+                    continue
+
+                task_id = res_json.get("data", {}).get("taskId") or res_json.get("data", {}).get("id")
+                if not task_id:
+                    continue
+
+                self._log("Kie.ai", f"Task {task_id} queued. Polling for completion...")
+                start_t = time.time()
+                while time.time() - start_t < 240:
+                    time.sleep(5)
+                    p_res = requests.get(
+                        f"https://api.kie.ai/api/v1/jobs/recordInfo?taskId={task_id}",
+                        headers=headers,
+                        timeout=20
+                    )
+                    if p_res.status_code == 200:
+                        p_data = p_res.json().get("data", {})
+                        state = str(p_data.get("state", "")).lower()
+                        if state == "success":
+                            import json
+                            r_json_raw = p_data.get("resultJson") or "{}"
+                            r_obj = json.loads(r_json_raw) if isinstance(r_json_raw, str) else r_json_raw
+                            urls = r_obj.get("resultUrls") or []
+                            if urls:
+                                local_mp4 = os.path.join(out_folder, f"kie_{task_id}.mp4")
+                                v_res = requests.get(urls[0], stream=True, timeout=120)
+                                with open(local_mp4, "wb") as out_f:
+                                    for chunk in v_res.iter_content(chunk_size=8192):
+                                        if chunk:
+                                            out_f.write(chunk)
+                                self._log("Kie.ai", f"Saved animated clip: {local_mp4}")
+                                return local_mp4
+                        elif state in ["fail", "failed", "error"]:
+                            self._log("Kie.ai", f"Task {task_id} failed: {p_data.get('failMsg')}")
+                            break
+            except Exception as e:
+                self._log("Kie.ai", f"{model_slug} notice: {e}")
 
         return None
 
