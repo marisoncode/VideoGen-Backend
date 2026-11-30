@@ -203,8 +203,13 @@ class DesignAgent:
                 s = f"two-character medium shot featuring BOTH the loving mother and her adorable baby clearly visible together in the frame, mother warmly interacting with the baby, {s}"
         else:
             has_human = bool(re.search(r'\b(man|woman|elderly|person|grandmother|grandpa|grandfather|child|boy|girl|king|queen|knight|prince|princess|chef|farmer|villager|dadi|character|astronaut|explorer|scientist|doctor|warrior|hero|seller|peddler|she|he|her|his)\b', combined_text, re.IGNORECASE))
-            if has_human and not any(k in s.lower() for k in ["medium shot", "medium-wide", "three-quarter", "wide shot", "wide establishing", "low-angle", "character portrait", "full body", "full-body", "connected head", "two-character"]):
-                s = f"medium-wide shot of fully clothed character with complete natural connected head, neck, and attire, {s}"
+            if has_human:
+                if not any(k in s.lower() for k in ["medium shot", "medium-wide", "three-quarter", "wide shot", "wide establishing", "low-angle", "character portrait", "full body", "full-body", "connected head", "two-character"]):
+                    s = f"medium-wide shot of fully clothed character with complete natural connected head, neck, and attire, {s}"
+                if "two arms and two legs" not in s.lower() and "natural anatomy" not in s.lower():
+                    s += ", natural human anatomy with exactly two arms and two legs"
+                if re.search(r'\b(sleep|sleeping|asleep|nap|napping|resting|seated)\b', s, re.IGNORECASE) and "beside" not in s.lower():
+                    s += ", seated naturally with legs resting neatly in front and any carried props placed separately beside them on the ground"
 
         # 2B. Material Grounding (Only for parent-child / baby RBIQ lessons):
         if is_parent_child:

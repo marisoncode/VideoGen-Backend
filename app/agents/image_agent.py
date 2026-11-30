@@ -82,7 +82,6 @@ class ImageAgent:
             (r'\b(lifting (the )?baby\'s legs|kicking legs|lifting legs)\b', 'gently rocking in rhythm'),
             (r'\b(positioning the baby|positioning)\b', 'supporting the baby'),
             (r'\b(lying down on a bed|on the bed|bed|crib)\b', 'resting comfortably'),
-            (r'\b(legs|leg)\b', 'feet'),
         ]
         for pat, rep in patterns:
             s = re.sub(pat, rep, s, flags=re.IGNORECASE)
@@ -140,11 +139,16 @@ class ImageAgent:
             }
             payload = {
                 "prompt": clean_prompt,
-                "steps": 4
+                "steps": 6,
+                "width": 1024,
+                "height": 576
             }
 
             try:
                 res = requests.post(url, headers=headers, json=payload, timeout=75)
+                if res.status_code == 400 and ("width" in res.text.lower() or "height" in res.text.lower() or "steps" in res.text.lower()):
+                    # Fallback if account/model endpoint rejects explicit dimensions
+                    res = requests.post(url, headers=headers, json={"prompt": clean_prompt, "steps": 4}, timeout=75)
                 if res.status_code == 200:
                     data = res.json()
                     b64_img = data.get("result", {}).get("image")
