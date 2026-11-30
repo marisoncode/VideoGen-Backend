@@ -152,6 +152,24 @@ class PipelineService:
             final_out_path = os.path.join(settings.OUTPUTS_DIR, out_filename)
             video_agent.assemble_full_video(clips, final_out_path)
 
+            # Persist title metadata for Created Videos gallery
+            try:
+                import json
+                meta_path = os.path.join(settings.STORAGE_DIR, "created_videos.json")
+                meta = {}
+                if os.path.exists(meta_path):
+                    with open(meta_path, "r", encoding="utf-8") as mf:
+                        meta = json.load(mf)
+                meta[out_filename] = {
+                    "title": (config.get("title") or "").strip() or f"MIWAY Video ({job_id})",
+                    "scene_count": total_scenes,
+                    "created_at": time.time()
+                }
+                with open(meta_path, "w", encoding="utf-8") as mf:
+                    json.dump(meta, mf, indent=2)
+            except Exception as meta_err:
+                print(f"[PipelineService] Metadata save notice: {meta_err}")
+
             job["status"] = "COMPLETED"
             job["progress_pct"] = 100
             job["step_message"] = f"Video complete! All {total_scenes} scenes produced with multi-agent orchestration, ducked music & synced subtitles."

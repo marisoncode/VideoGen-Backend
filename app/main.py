@@ -482,10 +482,87 @@ def check_job_status(job_id: str):
         raise HTTPException(status_code=404, detail="Job not found")
     return job
 
+@app.get("/api/v1/videos/list")
+def list_created_videos():
+    """Lists only finally completed MP4 videos from outputs/ with their titles."""
+    meta_path = os.path.join(settings.STORAGE_DIR, "created_videos.json")
+    meta = {}
+    if os.path.exists(meta_path):
+        try:
+            with open(meta_path, "r", encoding="utf-8") as f:
+                meta = json.load(f)
+        except Exception:
+            meta = {}
+
+    videos = []
+    total_bytes = 0
+    if os.path.exists(settings.OUTPUTS_DIR):
+        for fname in os.listdir(settings.OUTPUTS_DIR):
+            if not fname.lower().endswith(".mp4"):
+                continue
+            fpath = os.path.join(settings.OUTPUTS_DIR, fname)
+            if not os.path.isfile(fpath):
+                continue
+            size_bytes = os.path.getsize(fpath)
+            if size_bytes < 1024:
+                continue
+            total_bytes += size_bytes
+            mtime = os.path.getmtime(fpath)
+            entry_meta = meta.get(fname, {})
+            short_id = fname.replace("video_", "").replace(".mp4", "")
+            title = entry_meta.get("title") or f"Rendered Video ({short_id})"
+            videos.append({
+                "filename": fname,
+                "title": title,
+                "size_bytes": size_bytes,
+                "size_mb": round(size_bytes / (1024 * 1024), 2),
+                "created_at": entry_meta.get("created_at") or mtime,
+                "scene_count": entry_meta.get("scene_count"),
+                "stream_url": f"/static/outputs/{fname}",
+                "download_url": f"/api/v1/videos/download/{fname}"
+            })
+
+    videos.sort(key=lambda v: v["created_at"], reverse=True)
+    return {
+        "videos": videos,
+        "count": len(videos),
+        "total_size_mb": round(total_bytes / (1024 * 1024), 2)
+    }
+
+@app.delete("/api/v1/videos/{filename}")
+def delete_created_video(filename: str):
+    """Permanently deletes a finished MP4 video from outputs/ and its metadata."""
+    safe_name = os.path.basename(filename)
+    if not safe_name.lower().endswith(".mp4"):
+        raise HTTPException(status_code=400, detail="Invalid video filename")
+
+    file_path = os.path.join(settings.OUTPUTS_DIR, safe_name)
+    if not os.path.exists(file_path):
+        raise HTTPException(status_code=404, detail="Video file not found")
+
+    try:
+        os.remove(file_path)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Could not delete video: {e}")
+
+    meta_path = os.path.join(settings.STORAGE_DIR, "created_videos.json")
+    if os.path.exists(meta_path):
+        try:
+            with open(meta_path, "r", encoding="utf-8") as f:
+                meta = json.load(f)
+            if safe_name in meta:
+                del meta[safe_name]
+                with open(meta_path, "w", encoding="utf-8") as f:
+                    json.dump(meta, f, indent=2)
+        except Exception:
+            pass
+
+    return {"status": "deleted", "filename": safe_name}
+
 @app.get("/api/v1/videos/download/{filename}")
 def download_video(filename: str):
     """Streams or downloads rendered MP4 file."""
-    file_path = os.path.join(settings.OUTPUTS_DIR, filename)
+    file_path = os.path.join(settings.OUTPUTS_DIR, os.path.basename(filename))
     if not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="Video file not found")
-    return FileResponse(file_path, media_type="video/mp4", filename=filename)
+    return FileResponse(file_path, media_type="video/mp4", filename=os.path.basename(filename))
