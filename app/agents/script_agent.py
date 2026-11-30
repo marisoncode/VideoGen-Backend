@@ -234,44 +234,7 @@ class ScriptAgent:
 
                 expanded = expanded[:longest_idx] + [s1, s2] + expanded[longest_idx + 1:]
             else:
-                # If only 1 long sentence exists, split by commas or coordinating conjunctions
-                clauses = [c.strip() for c in re.split(r'[,;]|\s+(?:and|while|as|then|but)\s+', narration) if len(c.strip().split()) >= 3]
-                if len(clauses) >= 2:
-                    mid = len(clauses) // 2
-                    part1_text = ", ".join(clauses[:mid]) + "."
-                    part2_text = ", ".join(clauses[mid:]) + "."
-
-                    base_title = re.sub(r'(\s*\((Overview|Demonstration|In Detail|Close-up|Part \d+)\))+', '', target_scene.get('title', 'Concept'), flags=re.IGNORECASE).strip()
-                    raw_vis = target_scene.get('visual_action', '').strip()
-                    clean_vis = re.sub(r',?\s*(wide establishing|medium close-up|medium-wide|engaging overhead|side profile|dynamic perspective|crisp focused|warm cinematic|gentle three-quarter|balanced eye-level).*$', '', raw_vis, flags=re.IGNORECASE).strip().lstrip(',').strip()
-
-                    angle_idx_1 = (len(expanded) * 2) % len(camera_angles)
-                    angle_idx_2 = (len(expanded) * 2 + 1) % len(camera_angles)
-
-                    vis_is_presenter = any(w in clean_vis.lower() for w in ["studio", "presenter", "host", "maya", "logo wall"])
-                    p2_mentions_chars = any(w in part2_text.lower() for w in ["mother", "mom", "baby", "infant", "child", "boy", "girl", "bear", "fox", "crow"])
-
-                    action1 = part1_text.strip().rstrip('.') if (len(clean_vis) < 15 or "core visual concept" in clean_vis.lower()) else clean_vis
-                    if len(clean_vis) < 15 or "core visual concept" in clean_vis.lower() or (vis_is_presenter and p2_mentions_chars):
-                        action2 = part2_text.strip().rstrip('.')
-                    else:
-                        action2 = clean_vis
-
-                    s1 = dict(target_scene)
-                    s1["title"] = f"{base_title} (Part 1)"
-                    s1["narration"] = part1_text
-                    s1["subtitle"] = clauses[0][:130]
-                    s1["visual_action"] = f"{action1}, {camera_angles[angle_idx_1]}"
-
-                    s2 = dict(target_scene)
-                    s2["title"] = f"{base_title} (Part 2)"
-                    s2["narration"] = part2_text
-                    s2["subtitle"] = clauses[mid][:130] if mid < len(clauses) else part2_text[:130]
-                    s2["visual_action"] = f"{action2}, {camera_angles[angle_idx_2]}"
-
-                    expanded = expanded[:longest_idx] + [s1, s2] + expanded[longest_idx + 1:]
-                else:
-                    break
+                break
 
         for idx, s in enumerate(expanded):
             s["scene_number"] = idx + 1
@@ -403,6 +366,7 @@ Textbook Source Content:
 {text[:10000]}"""
 
         last_error = ""
+        best_parsed = None
         for model in [self.GROQ_PRIMARY_MODEL, self.GROQ_FALLBACK_MODEL]:
             try:
                 headers = {
@@ -417,13 +381,16 @@ Textbook Source Content:
                     ],
                     "response_format": {"type": "json_object"},
                     "temperature": 0.25,
-                    "max_tokens": 4096
+                    "max_tokens": 8192
                 }
+                if "gpt-oss" in model:
+                    payload["reasoning_effort"] = "low"
+
                 res = requests.post(
                     "https://api.groq.com/openai/v1/chat/completions",
                     headers=headers,
                     json=payload,
-                    timeout=45
+                    timeout=60
                 )
                 if res.status_code == 200:
                     data = res.json()
@@ -440,17 +407,20 @@ Textbook Source Content:
                                 {"role": "user", "content": f"You generated {len(parsed['scenes'])} scenes. A full {target_duration}s ({target_duration//60}m) video requires AT LEAST {min_scenes} distinct scenes (one every 13-16 seconds) with approx {total_target_words} total words. Rewrite and return JSON with {min_scenes} to {max_scenes} comprehensive scenes."}
                             ]
                             try:
+                                followup_payload = {
+                                    "model": model,
+                                    "messages": followup_msgs,
+                                    "response_format": {"type": "json_object"},
+                                    "temperature": 0.3,
+                                    "max_tokens": 8192
+                                }
+                                if "gpt-oss" in model:
+                                    followup_payload["reasoning_effort"] = "low"
                                 res2 = requests.post(
                                     "https://api.groq.com/openai/v1/chat/completions",
                                     headers=headers,
-                                    json={
-                                        "model": model,
-                                        "messages": followup_msgs,
-                                        "response_format": {"type": "json_object"},
-                                        "temperature": 0.3,
-                                        "max_tokens": 4096
-                                    },
-                                    timeout=45
+                                    json=followup_payload,
+                                    timeout=60
                                 )
                                 if res2.status_code == 200:
                                     parsed2 = self._safe_parse_json(res2.json()["choices"][0]["message"]["content"])
@@ -459,8 +429,14 @@ Textbook Source Content:
                             except Exception as e:
                                 print(f"[ScriptAgent] Expansion follow-up notice: {e}")
 
-                        print(f"[ScriptAgent] Successfully generated educational storyboard with Groq ({model}) for {target_duration}s ({len(parsed['scenes'])} scenes)!")
-                        return parsed
+                        if best_parsed is None or len(parsed["scenes"]) > len(best_parsed.get("scenes", [])):
+                            best_parsed = parsed
+
+                        if len(parsed["scenes"]) >= min_scenes:
+                            print(f"[ScriptAgent] Successfully generated educational storyboard with Groq ({model}) for {target_duration}s ({len(parsed['scenes'])} scenes)!")
+                            return parsed
+                        else:
+                            print(f"[ScriptAgent] {model} returned only {len(parsed['scenes'])} scenes (< {min_scenes}); trying fallback model...")
                 elif res.status_code == 401:
                     raise ValueError("Groq API authorization failed (HTTP 401: Invalid API Key). Please verify your GROQ_API_KEY in backend/.env.")
                 elif res.status_code == 429:
@@ -473,6 +449,9 @@ Textbook Source Content:
             except Exception as e:
                 last_error = str(e)
                 print(f"[ScriptAgent] Groq connection notice ({model}): {e}")
+
+        if best_parsed and best_parsed.get("scenes"):
+            return best_parsed
 
         raise ValueError(f"Groq AI script generation failed: {last_error or 'No response from Groq'}. Please check your GROQ_API_KEY.")
 
