@@ -104,6 +104,8 @@ class ScriptAgent:
             total_est = 0
             for s in scenes:
                 narration_text = s.get("narration", "")
+                if s.get("subtitle"):
+                    s["subtitle"] = re.sub(r'^\s*[A-Za-z][A-Za-z0-9 _\.-]{0,30}:\s*', '', s["subtitle"]).strip()
                 wc = len(narration_text.split())
                 calc_dur = max(8, round(wc / 2.3))
                 s["estimated_duration"] = s.get("estimated_duration") or calc_dur

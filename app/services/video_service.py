@@ -13,9 +13,15 @@ class VideoService:
         Splits the spoken narration into sentences and maps them across the total duration
         proportional to word count, ensuring the subtitle on screen exactly matches the words being spoken.
         """
-        sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', narration) if s.strip()]
+        cleaned_lines = [
+            re.sub(r'^\s*[A-Za-z][A-Za-z0-9 _\.-]{0,30}:\s*', '', line).strip()
+            for line in (narration or "").splitlines()
+        ]
+        clean_narration = " ".join(l for l in cleaned_lines if l).strip() or (narration or "").strip()
+
+        sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', clean_narration) if s.strip()]
         if not sentences:
-            sentences = [narration.strip()] if narration.strip() else [""]
+            sentences = [clean_narration] if clean_narration else [""]
 
         word_counts = [len(s.split()) for s in sentences]
         total_words = sum(word_counts)
