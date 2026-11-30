@@ -1,6 +1,8 @@
 import os
+import re
 import time
 import uuid
+import base64
 from typing import Dict, Any, Optional
 from app.core.config import settings
 from app.agents import (
@@ -98,31 +100,40 @@ class PipelineService:
                     ducking_volume=0.22
                 )
 
-                # Resolve image path
+                # Resolve image path (supports local path, /static/uploads URL, or base64 data URI)
                 resolved_img = None
-                if raw_img:
-                    clean_name = os.path.basename(raw_img.replace("\\", "/"))
-                    candidate = os.path.join(settings.UPLOADS_DIR, clean_name)
-                    if os.path.isabs(raw_img) and os.path.exists(raw_img):
-                        resolved_img = raw_img
-                    elif os.path.exists(candidate):
-                        resolved_img = candidate
-                    elif os.path.exists(raw_img):
-                        resolved_img = raw_img
+                img_candidates = [raw_img, scene.get("preview_url") or ""]
+                for cand in img_candidates:
+                    if not cand or not isinstance(cand, str):
+                        continue
+                    if cand.startswith("data:image/") and ";base64," in cand:
+                        try:
+                            header, b64_data = cand.split(";base64,", 1)
+                            ext_match = re.search(r'data:image/([a-zA-Z0-9]+)', header)
+                            ext = (ext_match.group(1).lower() if ext_match else "jpg").replace("jpeg", "jpg")
+                            save_name = f"custom_upload_{job_id}_{s_num}_{int(time.time() * 1000)}.{ext}"
+                            save_path = os.path.join(settings.UPLOADS_DIR, save_name)
+                            with open(save_path, "wb") as f:
+                                f.write(base64.b64decode(b64_data))
+                            resolved_img = save_path
+                            break
+                        except Exception as dec_err:
+                            print(f"[PipelineService] Failed to decode base64 image on scene {s_num}: {dec_err}")
+                    else:
+                        clean_name = os.path.basename(cand.replace("\\", "/"))
+                        candidate = os.path.join(settings.UPLOADS_DIR, clean_name)
+                        if os.path.isabs(cand) and os.path.exists(cand):
+                            resolved_img = cand
+                            break
+                        elif os.path.exists(candidate):
+                            resolved_img = candidate
+                            break
+                        elif os.path.exists(cand):
+                            resolved_img = cand
+                            break
 
                 if not resolved_img or not os.path.exists(resolved_img):
-                    # Smart fallback: If a scene image is pending, use the nearest available scene image or latest upload
-                    existing_uploads = [
-                        os.path.join(settings.UPLOADS_DIR, f)
-                        for f in os.listdir(settings.UPLOADS_DIR)
-                        if f.lower().endswith(('.jpg', '.jpeg', '.png', '.webp'))
-                        and os.path.getsize(os.path.join(settings.UPLOADS_DIR, f)) > 1000
-                    ]
-                    if existing_uploads:
-                        resolved_img = sorted(existing_uploads, key=os.path.getmtime, reverse=True)[0]
-                        print(f"[PipelineService] Scene {s_num} ('{s_title}') using available visual: {os.path.basename(resolved_img)}")
-                    else:
-                        raise ValueError(f"Scene {s_num} ('{s_title}') is missing its generated image file. A dedicated image is required to render each scene.")
+                    raise ValueError(f"Scene {s_num} ('{s_title}') is missing its image. Please generate keyframes or upload an image for this scene.")
 
                 clip_path = os.path.join(work_dir, f"clip_{s_num}.mp4")
                 speaker_name = scene.get("speaker_name") or scene.get("name_card") or ""

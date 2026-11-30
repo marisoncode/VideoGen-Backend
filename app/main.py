@@ -540,7 +540,8 @@ def save_custom_config(payload: CustomVideoPayload):
 async def upload_custom_image(file: UploadFile = File(...)):
     """Uploads an image directly from browser into backend/storage/uploads/."""
     filename = file.filename or "image.jpg"
-    safe_name = "".join(c for c in filename if c.isalnum() or c in "._- ")
+    safe_base = "".join(c for c in filename if c.isalnum() or c in "._- ").strip() or "image.jpg"
+    safe_name = f"upload_{int(time.time() * 1000)}_{safe_base}"
     save_path = os.path.join(settings.UPLOADS_DIR, safe_name)
     with open(save_path, "wb") as f:
         content = await file.read()
