@@ -152,7 +152,7 @@ class PipelineService:
             final_out_path = os.path.join(settings.OUTPUTS_DIR, out_filename)
             video_agent.assemble_full_video(clips, final_out_path)
 
-            # Persist title metadata for Created Videos gallery
+            # Persist title & thumbnail metadata for Created Videos gallery
             try:
                 import json
                 meta_path = os.path.join(settings.STORAGE_DIR, "created_videos.json")
@@ -160,10 +160,19 @@ class PipelineService:
                 if os.path.exists(meta_path):
                     with open(meta_path, "r", encoding="utf-8") as mf:
                         meta = json.load(mf)
+                first_thumb = ""
+                if scenes and isinstance(scenes[0], dict):
+                    p_url = scenes[0].get("preview_url") or ""
+                    i_path = scenes[0].get("image_path") or ""
+                    if p_url:
+                        first_thumb = p_url
+                    elif i_path and os.path.exists(i_path):
+                        first_thumb = f"/static/uploads/{os.path.basename(i_path)}"
                 meta[out_filename] = {
                     "title": (config.get("title") or "").strip() or f"MIWAY Video ({job_id})",
                     "scene_count": total_scenes,
-                    "created_at": time.time()
+                    "created_at": time.time(),
+                    "thumbnail_url": first_thumb
                 }
                 with open(meta_path, "w", encoding="utf-8") as mf:
                     json.dump(meta, mf, indent=2)

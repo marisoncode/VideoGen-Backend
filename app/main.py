@@ -606,6 +606,25 @@ def list_created_videos():
             entry_meta = meta.get(fname, {})
             short_id = fname.replace("video_", "").replace(".mp4", "")
             title = entry_meta.get("title") or f"Rendered Video ({short_id})"
+
+            # Resolve or generate a lightweight JPEG thumbnail for the video card
+            thumb_url = entry_meta.get("thumbnail_url") or ""
+            thumb_name = f"thumb_{short_id}.jpg"
+            thumb_path = os.path.join(settings.OUTPUTS_DIR, thumb_name)
+            if not thumb_url:
+                if not os.path.exists(thumb_path):
+                    try:
+                        import imageio_ffmpeg
+                        ffmpeg_bin = imageio_ffmpeg.get_ffmpeg_exe()
+                        subprocess.run(
+                            [ffmpeg_bin, "-y", "-ss", "1.0", "-i", fpath, "-vframes", "1", "-q:v", "4", thumb_path],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10
+                        )
+                    except Exception:
+                        pass
+                if os.path.exists(thumb_path) and os.path.getsize(thumb_path) > 500:
+                    thumb_url = f"/static/outputs/{thumb_name}"
+
             videos.append({
                 "filename": fname,
                 "title": title,
@@ -613,6 +632,7 @@ def list_created_videos():
                 "size_mb": round(size_bytes / (1024 * 1024), 2),
                 "created_at": entry_meta.get("created_at") or mtime,
                 "scene_count": entry_meta.get("scene_count"),
+                "thumbnail_url": thumb_url,
                 "stream_url": f"/static/outputs/{fname}",
                 "download_url": f"/api/v1/videos/download/{fname}"
             })
@@ -637,6 +657,10 @@ def delete_created_video(filename: str):
 
     try:
         os.remove(file_path)
+        short_id = safe_name.replace("video_", "").replace(".mp4", "")
+        thumb_path = os.path.join(settings.OUTPUTS_DIR, f"thumb_{short_id}.jpg")
+        if os.path.exists(thumb_path):
+            os.remove(thumb_path)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Could not delete video: {e}")
 
