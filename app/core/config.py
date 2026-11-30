@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     LTX_API_KEY: str = ""
     WAVESPEED_API_KEY: str = ""
     SILICONFLOW_API_KEY: str = ""
+    AIMLAPI_API_KEY: str = ""
 
     # Default Voice
     DEFAULT_VOICE: str = "Reference Voice Clone (100% Match)"
