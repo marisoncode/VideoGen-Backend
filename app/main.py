@@ -135,6 +135,56 @@ async def upload_reference_audio(file: UploadFile = File(...)):
     result = voice_agent.save_and_normalize_reference_audio(file_bytes, filename)
     return result
 
+# Speech-to-Text via Groq Whisper (Free Tier: whisper-large-v3-turbo)
+@app.post("/api/v1/studio/speech-to-text")
+async def speech_to_text(file: UploadFile = File(...), language: Optional[str] = Form(None)):
+    """Transcribes spoken audio (.webm, .wav, .mp3, .m4a) using Groq Whisper."""
+    import requests as http_requests
+
+    audio_bytes = await file.read()
+    if not audio_bytes or len(audio_bytes) < 100:
+        raise HTTPException(status_code=400, detail="Audio file is empty or too short.")
+
+    raw_keys = [
+        os.getenv("GROQ_API_KEY", "").strip() or getattr(settings, "GROQ_API_KEY", "").strip(),
+        os.getenv("GROQ_API_KEY_2", "").strip() or getattr(settings, "GROQ_API_KEY_2", "").strip(),
+    ]
+    api_keys = []
+    for k in raw_keys:
+        if k and k.startswith("gsk_") and k not in api_keys:
+            api_keys.append(k)
+    if not api_keys:
+        raise HTTPException(status_code=400, detail="GROQ_API_KEY is not configured. Please add your Groq API key first.")
+
+    filename = file.filename or "recording.webm"
+    content_type = file.content_type or "audio/webm"
+    last_err = ""
+
+    for api_key in api_keys:
+        for model in ["whisper-large-v3-turbo", "whisper-large-v3"]:
+            try:
+                data_fields = {"model": model, "response_format": "json"}
+                if language and language.strip():
+                    data_fields["language"] = language.strip()
+                res = http_requests.post(
+                    "https://api.groq.com/openai/v1/audio/transcriptions",
+                    headers={
+                        "Authorization": f"Bearer {api_key}",
+                        "User-Agent": "VideoGen-Backend/2.1",
+                    },
+                    files={"file": (filename, audio_bytes, content_type)},
+                    data=data_fields,
+                    timeout=60,
+                )
+                if res.status_code == 200:
+                    text = (res.json().get("text") or "").strip()
+                    return {"status": "ok", "text": text, "model": model}
+                last_err = f"HTTP {res.status_code}: {res.text[:180]}"
+            except Exception as e:
+                last_err = str(e)
+
+    raise HTTPException(status_code=502, detail=f"Groq Speech-to-Text failed: {last_err}")
+
 # Visual Design Styles
 @app.get("/api/v1/studio/design-styles")
 def get_design_styles():
