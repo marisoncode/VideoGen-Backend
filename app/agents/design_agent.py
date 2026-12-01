@@ -100,10 +100,8 @@ class DesignAgent:
             else:
                 action_raw = g_act
 
-            action_clarified = self._disambiguate_and_clarify_visual(action_raw, narration=narration)
-
             # Enforce locked character appearance & outfit consistency from character_profiles
-            # Always inject profile for EVERY character present — no overlap shortcut skipping
+            # Resolve primary character BEFORE _disambiguate_and_clarify_visual so animal anatomy matches the on-screen animal
             locked_chars = []
             if not (custom_character and custom_character.strip()) and profiles:
                 present_names = s.get("characters_present") or []
@@ -114,7 +112,7 @@ class DesignAgent:
                             if pkey not in matched_names:
                                 matched_names.append(pkey)
                 if not matched_names:
-                    combined_scene_txt = f"{action_clarified} {narration}".lower()
+                    combined_scene_txt = f"{action_raw} {narration}".lower()
                     for pkey in profiles:
                         if pkey.lower() in combined_scene_txt:
                             matched_names.append(pkey)
@@ -130,23 +128,23 @@ class DesignAgent:
                 else:
                     primary_animal = None
 
-                # Strip references to OTHER animal species from action_clarified so FLUX never blends 2 species
+                # Strip references to OTHER animal species from action_raw BEFORE disambiguation so FLUX never blends 2 species
                 if primary_animal and len(all_profile_animals) > 1:
                     other_animals = [oa for oa in all_profile_animals if oa != primary_animal]
                     for oa in other_animals:
                         m_sp = animal_kw_re.search(f"{oa} {profiles.get(oa, '')}")
                         if m_sp:
                             sp_word = re.escape(m_sp.group(1))
-                            action_clarified = re.sub(
+                            action_raw = re.sub(
                                 rf'\b(at|to|with|toward|towards|for|beside|near|from)\s+(the\s+|a\s+)?{sp_word}s?\b',
                                 r'\1 the distance',
-                                action_clarified,
+                                action_raw,
                                 flags=re.IGNORECASE,
                             )
-                            action_clarified = re.sub(
+                            action_raw = re.sub(
                                 rf'\b(the\s+|a\s+)?{sp_word}s?(\'s)?\b',
-                                'another creature',
-                                action_clarified,
+                                'the other',
+                                action_raw,
                                 flags=re.IGNORECASE,
                             )
 
@@ -154,6 +152,8 @@ class DesignAgent:
                     pdesc = str(profiles[mkey]).strip()
                     if pdesc:
                         locked_chars.append(f"{mkey} ({pdesc})")
+
+            action_clarified = self._disambiguate_and_clarify_visual(action_raw, narration=narration)
 
             # Enforce locked setting/environment consistency
             scene_setting = (s.get("setting_location") or base_setting or "").strip()
@@ -290,7 +290,7 @@ class DesignAgent:
 
         animal_grounded = False
         for animal_key, (body_parts, locomotion) in ANIMAL_ANATOMY.items():
-            if re.search(rf'\b{re.escape(animal_key)}\b', combined_text, re.IGNORECASE):
+            if re.search(rf'\b{re.escape(animal_key)}\b', s, re.IGNORECASE):
                 already_grounded = any(phrase in s.lower() for phrase in [
                     "full-body", "full body", "head to tail", "complete body", "whole body",
                     "complete animal", "cohesive animal", "natural connected", "connected body"
@@ -301,7 +301,7 @@ class DesignAgent:
                     break
 
         if not animal_grounded:
-            has_animal = bool(re.search(r'\b(animal|animals|creature|wildlife|frog|turtle|tortoise|hare|giraffe|zebra|penguin|duck|swan|goat|sheep|cow|buffalo|camel|kangaroo|squirrel|parrot|peacock|fox|jackal|crow|bird|lion|tiger|bear|wolf|dog|puppy|cat|rabbit|deer|monkey|monkeys|elephant|eagle|owl|sparrow|falcon|crocodile|dragon|dinosaur|snake|horse)\b', combined_text, re.IGNORECASE))
+            has_animal = bool(re.search(r'\b(animal|animals|creature|wildlife|frog|turtle|tortoise|hare|giraffe|zebra|penguin|duck|swan|goat|sheep|cow|buffalo|camel|kangaroo|squirrel|parrot|peacock|fox|jackal|crow|bird|lion|tiger|bear|wolf|dog|puppy|cat|rabbit|deer|monkey|monkeys|elephant|eagle|owl|sparrow|falcon|crocodile|dragon|dinosaur|snake|horse)\b', s, re.IGNORECASE))
             if has_animal and not any(k in s.lower() for k in ["connected head", "cohesive animal", "complete animal", "avian anatomy", "connected body", "natural connected", "full-body", "full body", "head to tail"]):
                 s = f"wide shot showing full-body animal from head to tail, {s}"
 

@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     # API Keys
     GROQ_API_KEY: str = ""
     GROQ_API_KEY_2: str = ""
+    AZURE_OPENAI_ENDPOINT: str = ""
+    AZURE_OPENAI_API_KEY: str = ""
+    AZURE_OPENAI_MODEL: str = "gpt-4.1-mini"
     GEMINI_API_KEY: str = ""
     CLOUDFLARE_ACCOUNT_ID: str = ""
     CLOUDFLARE_API_TOKEN: str = ""

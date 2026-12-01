@@ -295,6 +295,10 @@ class ScriptAgent:
         to the user's requested target_duration (e.g. 2, 3, 4, 5 mins) and school grade.
         Enforces strict JSON schema, educational fidelity, and robust scene pacing.
         """
+        azure_endpoint = (os.getenv("AZURE_OPENAI_ENDPOINT", "").strip() or getattr(settings, "AZURE_OPENAI_ENDPOINT", "").strip()).rstrip("/")
+        azure_key = os.getenv("AZURE_OPENAI_API_KEY", "").strip() or getattr(settings, "AZURE_OPENAI_API_KEY", "").strip()
+        azure_model = (os.getenv("AZURE_OPENAI_MODEL", "").strip() or getattr(settings, "AZURE_OPENAI_MODEL", "").strip() or "gpt-4.1-mini")
+
         raw_keys = [
             os.getenv("GROQ_API_KEY", "").strip() or getattr(settings, "GROQ_API_KEY", "").strip(),
             os.getenv("GROQ_API_KEY_2", "").strip() or getattr(settings, "GROQ_API_KEY_2", "").strip(),
@@ -303,8 +307,8 @@ class ScriptAgent:
         for k in raw_keys:
             if k and k.startswith("gsk_") and k not in api_keys:
                 api_keys.append(k)
-        if not api_keys:
-            raise ValueError("GROQ_API_KEY is missing or invalid. Please configure your Groq API key in backend/.env to screenwrite scripts.")
+        if not (azure_endpoint and azure_key) and not api_keys:
+            raise ValueError("No LLM API key configured. Please configure AZURE_OPENAI_API_KEY or GROQ_API_KEY in backend/.env.")
 
         total_target_words = int(target_duration * 2.3)
         min_scenes, max_scenes = self._calculate_scene_bounds(target_duration)
@@ -443,94 +447,103 @@ Output JSON strictly adhering to this schema (You MUST generate at least {min_sc
 Textbook Source Content:
 {text[:10000]}"""
 
-        last_error = ""
-        best_parsed = None
+        attempts = []
+        if azure_endpoint and azure_key:
+            attempts.append((
+                "Azure OpenAI",
+                f"{azure_endpoint}/chat/completions",
+                {"api-key": azure_key, "Content-Type": "application/json"},
+                azure_model,
+            ))
         for key_idx, api_key in enumerate(api_keys, start=1):
             key_label = "primary" if key_idx == 1 else f"fallback #{key_idx}"
             for model in [self.GROQ_PRIMARY_MODEL, self.GROQ_FALLBACK_MODEL]:
-                try:
-                    headers = {
-                        "Authorization": f"Bearer {api_key}",
-                        "Content-Type": "application/json"
-                    }
-                    payload = {
-                        "model": model,
-                        "messages": [
-                            {"role": "system", "content": "You are a professional educational video screenwriter. Respond ONLY in valid JSON matching the schema."},
-                            {"role": "user", "content": prompt}
-                        ],
-                        "response_format": {"type": "json_object"},
-                        "temperature": 0.25,
-                        "max_tokens": 8192
-                    }
-                    if "gpt-oss" in model:
-                        payload["reasoning_effort"] = "low"
+                attempts.append((
+                    f"Groq {key_label} key",
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                    model,
+                ))
 
-                    res = _http_post(
-                        "https://api.groq.com/openai/v1/chat/completions",
-                        headers=headers,
-                        json=payload,
-                        timeout=60
-                    )
-                    if res.status_code == 200:
-                        data = res.json()
-                        content = data["choices"][0]["message"]["content"]
-                        parsed = self._safe_parse_json(content)
-                        if parsed and parsed.get("scenes") and len(parsed["scenes"]) > 0:
-                            # If model returned fewer than min_scenes, attempt an immediate expansion
-                            if len(parsed["scenes"]) < min_scenes:
-                                print(f"[ScriptAgent] Groq ({model}, {key_label} key) returned {len(parsed['scenes'])} scenes. Requesting full {min_scenes}-scene expansion...")
-                                followup_msgs = [
-                                    {"role": "system", "content": "You are a professional educational video screenwriter. Respond ONLY in valid JSON matching the schema."},
-                                    {"role": "user", "content": prompt},
-                                    {"role": "assistant", "content": content},
-                                    {"role": "user", "content": f"You generated {len(parsed['scenes'])} scenes. A full {target_duration}s ({target_duration//60}m) video requires AT LEAST {min_scenes} distinct scenes (one every 13-16 seconds) with approx {total_target_words} total words. Rewrite and return JSON with {min_scenes} to {max_scenes} comprehensive scenes."}
-                                ]
-                                try:
-                                    followup_payload = {
-                                        "model": model,
-                                        "messages": followup_msgs,
-                                        "response_format": {"type": "json_object"},
-                                        "temperature": 0.3,
-                                        "max_tokens": 8192
-                                    }
-                                    if "gpt-oss" in model:
-                                        followup_payload["reasoning_effort"] = "low"
-                                    res2 = _http_post(
-                                        "https://api.groq.com/openai/v1/chat/completions",
-                                        headers=headers,
-                                        json=followup_payload,
-                                        timeout=60
-                                    )
-                                    if res2.status_code == 200:
-                                        parsed2 = self._safe_parse_json(res2.json()["choices"][0]["message"]["content"])
-                                        if parsed2 and parsed2.get("scenes") and len(parsed2["scenes"]) > len(parsed["scenes"]):
-                                            parsed = parsed2
-                                except Exception as e:
-                                    print(f"[ScriptAgent] Expansion follow-up notice: {e}")
+        last_error = ""
+        best_parsed = None
+        for provider_label, endpoint_url, headers, model in attempts:
+            try:
+                payload = {
+                    "model": model,
+                    "messages": [
+                        {"role": "system", "content": "You are a professional educational video screenwriter. Respond ONLY in valid JSON matching the schema."},
+                        {"role": "user", "content": prompt}
+                    ],
+                    "response_format": {"type": "json_object"},
+                    "temperature": 0.25,
+                    "max_tokens": 8192
+                }
+                if "gpt-oss" in model:
+                    payload["reasoning_effort"] = "low"
 
-                            if best_parsed is None or len(parsed["scenes"]) > len(best_parsed.get("scenes", [])):
-                                best_parsed = parsed
+                res = _http_post(
+                    endpoint_url,
+                    headers=headers,
+                    json=payload,
+                    timeout=60
+                )
+                if res.status_code == 200:
+                    data = res.json()
+                    content = data["choices"][0]["message"]["content"]
+                    parsed = self._safe_parse_json(content)
+                    if parsed and parsed.get("scenes") and len(parsed["scenes"]) > 0:
+                        if len(parsed["scenes"]) < min_scenes:
+                            print(f"[ScriptAgent] {provider_label} ({model}) returned {len(parsed['scenes'])} scenes. Requesting full {min_scenes}-scene expansion...")
+                            followup_msgs = [
+                                {"role": "system", "content": "You are a professional educational video screenwriter. Respond ONLY in valid JSON matching the schema."},
+                                {"role": "user", "content": prompt},
+                                {"role": "assistant", "content": content},
+                                {"role": "user", "content": f"You generated {len(parsed['scenes'])} scenes. A full {target_duration}s ({target_duration//60}m) video requires AT LEAST {min_scenes} distinct scenes (one every 13-16 seconds) with approx {total_target_words} total words. Rewrite and return JSON with {min_scenes} to {max_scenes} comprehensive scenes."}
+                            ]
+                            try:
+                                followup_payload = {
+                                    "model": model,
+                                    "messages": followup_msgs,
+                                    "response_format": {"type": "json_object"},
+                                    "temperature": 0.3,
+                                    "max_tokens": 8192
+                                }
+                                if "gpt-oss" in model:
+                                    followup_payload["reasoning_effort"] = "low"
+                                res2 = _http_post(
+                                    endpoint_url,
+                                    headers=headers,
+                                    json=followup_payload,
+                                    timeout=60
+                                )
+                                if res2.status_code == 200:
+                                    parsed2 = self._safe_parse_json(res2.json()["choices"][0]["message"]["content"])
+                                    if parsed2 and parsed2.get("scenes") and len(parsed2["scenes"]) > len(parsed["scenes"]):
+                                        parsed = parsed2
+                            except Exception as e:
+                                print(f"[ScriptAgent] Expansion follow-up notice: {e}")
 
-                            if len(parsed["scenes"]) >= min_scenes:
-                                print(f"[ScriptAgent] Successfully generated educational storyboard with Groq ({model}, {key_label} key) for {target_duration}s ({len(parsed['scenes'])} scenes)!")
-                                return parsed
-                            else:
-                                print(f"[ScriptAgent] {model} ({key_label} key) returned only {len(parsed['scenes'])} scenes (< {min_scenes}); trying fallback...")
-                    elif res.status_code == 401:
-                        last_error = "Groq API authorization failed (HTTP 401: Invalid API Key)"
-                        print(f"[ScriptAgent] Groq {key_label} key HTTP 401 -> trying next key...")
-                        break
-                    elif res.status_code == 429:
-                        last_error = "Groq API rate limit or quota exceeded (HTTP 429: Rate Limit Exceeded)"
-                        print(f"[ScriptAgent] Groq {key_label} key HTTP 429 -> trying next key...")
-                        break
-                    else:
-                        last_error = f"HTTP {res.status_code}: {res.text[:180]}"
-                        print(f"[ScriptAgent] Groq notice ({model}, {key_label} key): {last_error}")
-                except Exception as e:
-                    last_error = str(e)
-                    print(f"[ScriptAgent] Groq connection notice ({model}, {key_label} key): {e}")
+                        if best_parsed is None or len(parsed["scenes"]) > len(best_parsed.get("scenes", [])):
+                            best_parsed = parsed
+
+                        if len(parsed["scenes"]) >= min_scenes:
+                            print(f"[ScriptAgent] Successfully generated educational storyboard with {provider_label} ({model}) for {target_duration}s ({len(parsed['scenes'])} scenes)!")
+                            return parsed
+                        else:
+                            print(f"[ScriptAgent] {provider_label} ({model}) returned only {len(parsed['scenes'])} scenes (< {min_scenes}); trying fallback...")
+                elif res.status_code == 401:
+                    last_error = f"{provider_label} authorization failed (HTTP 401: Invalid API Key)"
+                    print(f"[ScriptAgent] {last_error} -> trying next provider...")
+                elif res.status_code == 429:
+                    last_error = f"{provider_label} rate limit or quota exceeded (HTTP 429)"
+                    print(f"[ScriptAgent] {last_error} -> trying next provider...")
+                else:
+                    last_error = f"HTTP {res.status_code}: {res.text[:180]}"
+                    print(f"[ScriptAgent] {provider_label} notice ({model}): {last_error}")
+            except Exception as e:
+                last_error = str(e)
+                print(f"[ScriptAgent] {provider_label} connection notice ({model}): {e}")
 
         if best_parsed and best_parsed.get("scenes"):
             return best_parsed
