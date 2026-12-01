@@ -157,7 +157,8 @@ async def speech_to_text(file: UploadFile = File(...), language: Optional[str] =
         raise HTTPException(status_code=400, detail="GROQ_API_KEY is not configured. Please add your Groq API key first.")
 
     filename = file.filename or "recording.webm"
-    content_type = file.content_type or "audio/webm"
+    raw_ct = (file.content_type or "audio/webm").split(";")[0].strip()
+    content_type = raw_ct if raw_ct else "audio/webm"
     last_err = ""
 
     for api_key in api_keys:
