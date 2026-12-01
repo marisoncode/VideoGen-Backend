@@ -3,9 +3,9 @@ import json
 import re
 import time
 import subprocess
-from fastapi import FastAPI, BackgroundTasks, HTTPException, UploadFile, File, Form
+from fastapi import FastAPI, BackgroundTasks, HTTPException, UploadFile, File, Form # type: ignore
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
+from fastapi.staticfiles import StaticFiles # type: ignore
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from typing import Optional, Dict, Any, List
@@ -79,7 +79,7 @@ class CloudflareConfigPayload(BaseModel):
     slot: Optional[str] = "user"
 
 class VideoProviderConfigPayload(BaseModel):
-    provider: str  # "wavespeed", "kie", "siliconflow", "deapi", "ltx", or "replicate"
+    provider: str  # "wavespeed", "kie", "siliconflow", "deapi", "ltx", "magichour", or "replicate"
     api_key: str
 
 class RegenerateImagePayload(BaseModel):
@@ -281,6 +281,7 @@ def get_video_providers_status():
     sf_key = video_providers_service.get_siliconflow_key()
     deapi_key = video_providers_service.get_deapi_key()
     ltx_key = video_providers_service.get_ltx_key()
+    mh_key = video_providers_service.get_magic_hour_key()
     rep_key = os.getenv("REPLICATE_API_TOKEN", "").strip()
 
     def mask(k):
@@ -292,6 +293,7 @@ def get_video_providers_status():
         "siliconflow": {"configured": video_providers_service.is_siliconflow_configured(), "preview": mask(sf_key), "model": "Wan2.2 / Wan2.1 I2V"},
         "deapi": {"configured": video_providers_service.is_deapi_configured(), "preview": mask(deapi_key), "model": "Ltx2_5_22B_Dist_INT8"},
         "ltx": {"configured": video_providers_service.is_ltx_configured(), "preview": mask(ltx_key), "model": "ltx-2-fast"},
+        "magichour": {"configured": video_providers_service.is_magic_hour_configured(), "preview": mask(mh_key), "model": "ltx-2.5"},
         "replicate": {"configured": replicate_service.is_configured(), "preview": mask(rep_key), "model": "LTX-Video"},
     }
     any_conf = any(p["configured"] for p in providers.values())
@@ -312,6 +314,7 @@ def update_video_provider_config(payload: VideoProviderConfigPayload):
         "siliconflow": "SILICONFLOW_API_KEY",
         "deapi": "DEAPI_API_KEY",
         "ltx": "LTX_API_KEY",
+        "magichour": "MAGIC_HOUR_API_KEY",
         "replicate": "REPLICATE_API_TOKEN"
     }
     if prov not in var_map:
@@ -350,6 +353,7 @@ def get_replicate_status():
         or video_providers_service.is_siliconflow_configured()
         or video_providers_service.is_deapi_configured()
         or video_providers_service.is_ltx_configured()
+        or video_providers_service.is_magic_hour_configured()
         or replicate_service.is_configured()
     )
     token = os.getenv("REPLICATE_API_TOKEN", "").strip()

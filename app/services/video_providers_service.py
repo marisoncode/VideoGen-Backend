@@ -1,7 +1,7 @@
 import os
 import time
 import base64
-import requests
+import requests  # pyright: ignore[reportMissingModuleSource]
 from typing import Optional
 from app.core.config import settings
 
@@ -60,6 +60,13 @@ class VideoProvidersService:
             or getattr(settings, "KIE_API_KEY", "").strip()
         )
 
+    @staticmethod
+    def get_magic_hour_key() -> str:
+        return (
+            os.getenv("MAGIC_HOUR_API_KEY", "").strip()
+            or getattr(settings, "MAGIC_HOUR_API_KEY", "").strip()
+        )
+
     def is_deapi_configured(self) -> bool:
         k = self.get_deapi_key()
         return bool(k and len(k) > 10)
@@ -78,6 +85,10 @@ class VideoProvidersService:
 
     def is_kie_configured(self) -> bool:
         k = self.get_kie_key()
+        return bool(k and len(k) > 10)
+
+    def is_magic_hour_configured(self) -> bool:
+        k = self.get_magic_hour_key()
         return bool(k and len(k) > 10)
 
     def try_deapi_img2video(
@@ -489,6 +500,56 @@ class VideoProvidersService:
                             break
             except Exception as e:
                 self._log("Kie.ai", f"{model_slug} notice: {e}")
+
+        return None
+
+    def try_magic_hour_img2video(
+        self,
+        image_path: str,
+        motion_prompt: str,
+        duration_sec: int = 5,
+        output_dir: Optional[str] = None
+    ) -> Optional[str]:
+        """Animates a keyframe using Magic Hour SDK (ltx-2.5)."""
+        api_key = self.get_magic_hour_key()
+        if not api_key or not os.path.exists(image_path):
+            return None
+
+        out_folder = output_dir or os.path.join(settings.BASE_DIR, "storage", "visual_cache", "magic_hour_clips")
+        os.makedirs(out_folder, exist_ok=True)
+        enhanced_prompt = motion_prompt.strip() or "gentle natural character movement, soft blinking, warm smile, smooth cinematic motion"
+        end_sec = float(min(10, max(3, int(duration_sec or 5))))
+
+        try:
+            from magic_hour import Client
+            client = Client(token=api_key)
+            self._log("MagicHour", "Uploading keyframe to Magic Hour...")
+            uploaded_path = client.v1.files.upload_file(image_path)
+            self._log("MagicHour", f"Generating I2V with model=ltx-2.5 (duration={end_sec}s)...")
+            res = client.v1.image_to_video.generate(
+                style={"prompt": enhanced_prompt},
+                assets={"image_file_path": uploaded_path},
+                end_seconds=end_sec,
+                audio=False,
+                model="ltx-2.5",
+                resolution="480p",
+                wait_for_completion=True,
+                download_outputs=True,
+                download_directory=out_folder,
+            )
+            downloaded = getattr(res, "downloaded_paths", None) or []
+            for p in downloaded:
+                if p and os.path.exists(p):
+                    self._log("MagicHour", f"Saved animated clip: {p}")
+                    return p
+            # Fallback: check newest mp4 in out_folder
+            mp4s = [os.path.join(out_folder, f) for f in os.listdir(out_folder) if f.lower().endswith(".mp4")]
+            if mp4s:
+                newest = sorted(mp4s, key=os.path.getmtime, reverse=True)[0]
+                self._log("MagicHour", f"Saved animated clip: {newest}")
+                return newest
+        except Exception as e:
+            self._log("MagicHour", f"Notice: {e}")
 
         return None
 

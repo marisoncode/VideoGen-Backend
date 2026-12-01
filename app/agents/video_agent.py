@@ -12,8 +12,9 @@ class VideoAgent:
     3. SiliconFlow (Wan 2.2 / Wan 2.1 I2V)
     4. deAPI (LTX-2.5 22B / MiniMax H3)
     5. LTX API (api.ltx.video)
-    6. Replicate (LTX-Video)
-    7. FFmpeg 1080p Camera Motion (0-credit local failsafe)
+    6. Magic Hour (ltx-2.5)
+    7. Replicate (LTX-Video)
+    8. FFmpeg 1080p Camera Motion (0-credit local failsafe)
     """
 
     def animate_or_motion_clip(
@@ -107,7 +108,21 @@ class VideoAgent:
             except Exception as e:
                 print(f"[VideoAgent] LTX API notice on scene {scene_index + 1}: {e}")
 
-        # 3. Try Replicate LTX-Video if configured
+        # 6. Try Magic Hour (ltx-2.5) if configured
+        if not animation_clip and image_path and motion_prompt and video_providers_service.is_magic_hour_configured():
+            try:
+                mh_clip = video_providers_service.try_magic_hour_img2video(
+                    image_path=image_path,
+                    motion_prompt=motion_prompt,
+                    duration_sec=int(dur)
+                )
+                if mh_clip and os.path.exists(mh_clip):
+                    animation_clip = mh_clip
+                    method_used = "magic_hour_video_animation"
+            except Exception as e:
+                print(f"[VideoAgent] Magic Hour animation notice on scene {scene_index + 1}: {e}")
+
+        # 7. Try Replicate LTX-Video if configured
         if not animation_clip and image_path and motion_prompt and replicate_service.is_configured():
             try:
                 replicate_clip = replicate_service.animate_character(
