@@ -386,12 +386,15 @@ EMOTION DIRECTION — MANDATORY FOR EVERY SCENE:
   * "frightened" → "eyes darting side to side, body frozen mid-step, hands pressed flat to chest, jaw tense"
 - Describe the EXACT physical expression: eyebrow position, mouth shape, eye direction, body posture, and gesture/movement in every single scene.
 
-SPOKEN NARRATION VOICE & PERSPECTIVE:
+SPOKEN NARRATION VOICE & STORYTELLING PERSPECTIVE:
 - The 'narration' field is the EXACT spoken voiceover delivered by voice actor(s).
-{presenter_voice_rule}- MULTI-CHARACTER DIALOGUE MODE: Format each spoken turn using EXACT character names:
-  "Narrator: [line]\n[Character1Name]: [line]\n[Character2Name]: [line]"
-- For single-narrator videos, write plain lines WITHOUT speaker prefixes.
-- STRICTLY FORBIDDEN: Third-person stage directions in narration. The narration is what is spoken aloud, not stage directions.
+{presenter_voice_rule}- STORYTELLER OPENING & NARRATOR VOICE (FOR STORIES / FABLES):
+  * ALWAYS open Scene 1 with a warm, engaging storyteller starting point that sets the stage (e.g. "Once upon a time, in a quiet sunlit forest..." in English, or "முன்னொரு காலத்தில், ஒரு பசுமையான காட்டில்..." in Tamil) before introducing the main action.
+  * Tell the story in third-person ("Narrator: ...") — NEVER have the narrator speak as "I" pretending to be the animal/character unless the user explicitly asked for first-person.
+  * Format narrator lines and character dialogue cleanly on separate lines:
+    "Narrator: [Storyteller narration describing what happens]\n[CharacterName]: [Character's spoken dialogue]"
+  * In scenes with no character dialogue, write "Narrator: [Storyteller narration]" — and ALWAYS keep `visual_action` focused 100% on the story world, setting, and characters in action (never put a narrator or host on screen!).
+- STRICTLY FORBIDDEN: Third-person stage directions in narration (e.g. "Camera pans", "The scene cuts"). The narration is ONLY what is spoken aloud.
 
 TARGET AUDIENCE: {target_audience}
 {topic_instruction}{language_rule}
