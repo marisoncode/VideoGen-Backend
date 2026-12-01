@@ -19,8 +19,11 @@ class _HttpResponse:
 
 def _http_request(url: str, method: str, headers: Optional[Dict[str, str]] = None,
                   payload: Optional[Dict[str, Any]] = None, timeout: int = 15) -> _HttpResponse:
+    req_headers = {"User-Agent": "VideoGen-Backend/2.1"}
+    if headers:
+        req_headers.update(headers)
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    request = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
+    request = urllib.request.Request(url, data=data, headers=req_headers, method=method)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return _HttpResponse(response.status, response.read())
