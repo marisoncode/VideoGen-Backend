@@ -2,7 +2,7 @@ import os
 import shutil
 import subprocess
 from typing import List, Dict, Any, Optional
-import imageio_ffmpeg
+import imageio_ffmpeg # type: ignore
 from app.core.config import settings
 
 FFMPEG_BIN = imageio_ffmpeg.get_ffmpeg_exe()

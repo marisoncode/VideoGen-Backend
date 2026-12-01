@@ -4,10 +4,10 @@ import re
 import time
 import subprocess
 from fastapi import FastAPI, BackgroundTasks, HTTPException, UploadFile, File, Form # type: ignore
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.cors import CORSMiddleware # type: ignore
 from fastapi.staticfiles import StaticFiles # type: ignore
-from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from fastapi.responses import FileResponse # type: ignore
+from pydantic import BaseModel # type: ignore
 from typing import Optional, Dict, Any, List
 
 from app.core.config import settings

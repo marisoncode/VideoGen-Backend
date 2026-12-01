@@ -1,10 +1,41 @@
 import os
 import re
 import json
-import requests
+import urllib.error
+import urllib.request
 from typing import List, Dict, Any, Optional
 from app.services.document_service import document_service
 from app.core.config import settings
+
+
+class _HttpResponse:
+    def __init__(self, status_code: int, body: bytes):
+        self.status_code = status_code
+        self.text = body.decode("utf-8", errors="replace")
+
+    def json(self) -> Any:
+        return json.loads(self.text)
+
+
+def _http_request(url: str, method: str, headers: Optional[Dict[str, str]] = None,
+                  payload: Optional[Dict[str, Any]] = None, timeout: int = 15) -> _HttpResponse:
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    request = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return _HttpResponse(response.status, response.read())
+    except urllib.error.HTTPError as error:
+        return _HttpResponse(error.code, error.read())
+
+
+def _http_get(url: str, timeout: int = 15) -> _HttpResponse:
+    return _http_request(url, "GET", timeout=timeout)
+
+
+def _http_post(url: str, headers: Dict[str, str], json: Dict[str, Any],
+               timeout: int = 60) -> _HttpResponse:
+    return _http_request(url, "POST", headers=headers, payload=json, timeout=timeout)
+
 
 class ScriptAgent:
     """
@@ -52,7 +83,7 @@ class ScriptAgent:
                 raw_text = document_service.fetch_live_google_doc(clean_url)
             else:
                 try:
-                    r = requests.get(clean_url, timeout=15)
+                    r = _http_get(clean_url, timeout=15)
                     raw_text = re.sub(r'<[^>]+>', ' ', r.text)
                     title = "Web Document Presentation"
                 except Exception as e:
@@ -410,7 +441,7 @@ Textbook Source Content:
                 if "gpt-oss" in model:
                     payload["reasoning_effort"] = "low"
 
-                res = requests.post(
+                res = _http_post(
                     "https://api.groq.com/openai/v1/chat/completions",
                     headers=headers,
                     json=payload,
@@ -440,7 +471,7 @@ Textbook Source Content:
                                 }
                                 if "gpt-oss" in model:
                                     followup_payload["reasoning_effort"] = "low"
-                                res2 = requests.post(
+                                res2 = _http_post(
                                     "https://api.groq.com/openai/v1/chat/completions",
                                     headers=headers,
                                     json=followup_payload,
