@@ -180,7 +180,7 @@ class PipelineService:
                     elif i_path and os.path.exists(i_path):
                         first_thumb = f"/static/uploads/{os.path.basename(i_path)}"
                 meta[out_filename] = {
-                    "title": (config.get("title") or "").strip() or f"MIWAY Video ({job_id})",
+                    "title": (custom_data.get("title") or "").strip() or f"MIWAY Video ({job_id})",
                     "scene_count": total_scenes,
                     "created_at": time.time(),
                     "thumbnail_url": first_thumb
