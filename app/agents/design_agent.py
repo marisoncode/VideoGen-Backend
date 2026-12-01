@@ -202,7 +202,7 @@ class DesignAgent:
             if not any(k in s.lower() for k in ["both characters", "mother and baby clearly visible", "two-character"]):
                 s = f"two-character medium shot featuring BOTH the loving mother and her adorable baby clearly visible together in the frame, mother warmly interacting with the baby, {s}"
         else:
-            has_human = bool(re.search(r'\b(man|woman|elderly|person|grandmother|grandpa|grandfather|child|boy|girl|king|queen|knight|prince|princess|chef|farmer|villager|dadi|character|astronaut|explorer|scientist|doctor|warrior|hero|seller|peddler|she|he|her|his)\b', combined_text, re.IGNORECASE))
+            has_human = bool(re.search(r'\b(man|woman|elderly|person|grandmother|grandpa|grandfather|child|boy|girl|king|queen|knight|prince|princess|chef|farmer|villager|dadi|maya|presenter|host|teacher|doctor|scientist|astronaut|explorer|warrior|hero|seller|peddler|hat seller)\b', combined_text, re.IGNORECASE))
             if has_human:
                 if not any(k in s.lower() for k in ["medium shot", "medium-wide", "three-quarter", "wide shot", "wide establishing", "low-angle", "character portrait", "full body", "full-body", "connected head", "two-character"]):
                     s = f"medium-wide shot of fully clothed character with complete natural connected head, neck, and attire, {s}"

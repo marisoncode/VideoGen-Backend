@@ -313,6 +313,16 @@ class ScriptAgent:
         words_per_scene = max(25, round(total_target_words / avg_scenes))
 
         topic_instruction = f"Focus strictly on explaining: '{chapter_topic}'." if chapter_topic else "Explain the core educational concepts thoroughly."
+        has_presenter_topic = bool(re.search(r'\b(maya|presenter|host|rbiq|mother|mom|baby|infant|toddler|parent)\b', text, re.IGNORECASE))
+        presenter_voice_rule = '- When an educator/host (such as Maya) is specified, she speaks in FIRST-PERSON ("I", "we", "you").\n' if has_presenter_topic else ''
+        presenter_visual_rule = (
+            "  * STRICT SCENE SEPARATION — PRESENTER vs. CHARACTERS:\n"
+            "    - A Presenter/Host (e.g. Maya) MUST ALWAYS be in her own SEPARATE scene with ONLY the presenter in the studio.\n"
+            "    - Demo/character scenes MUST show ONLY those characters doing the exact activity. NEVER mix presenter + story characters in one frame.\n"
+            "  * FOR PARENT & BABY / RBIQ: Both mother AND baby must appear together in every demonstration scene. Required learning props must be described in visual_action."
+            if has_presenter_topic
+            else "  * STRICT CAST RULE: Portray ONLY the actual characters/animals/subjects requested in the user's story or topic. NEVER invent any studio host, presenter, narrator character, or unrelated human."
+        )
 
         prompt = f"""You are a master story director, curriculum screenwriter, and emotional cinematographer creating a richly detailed scene-by-scene storyboard for an AI video.
 
@@ -356,8 +366,7 @@ EMOTION DIRECTION — MANDATORY FOR EVERY SCENE:
 
 SPOKEN NARRATION VOICE & PERSPECTIVE:
 - The 'narration' field is the EXACT spoken voiceover delivered by voice actor(s).
-- When an educator/host (such as Maya) is specified, she speaks in FIRST-PERSON ("I", "we", "you").
-- MULTI-CHARACTER DIALOGUE MODE: Format each spoken turn using EXACT character names:
+{presenter_voice_rule}- MULTI-CHARACTER DIALOGUE MODE: Format each spoken turn using EXACT character names:
   "Narrator: [line]\n[Character1Name]: [line]\n[Character2Name]: [line]"
 - For single-narrator videos, write plain lines WITHOUT speaker prefixes.
 - STRICTLY FORBIDDEN: Third-person stage directions in narration. The narration is what is spoken aloud, not stage directions.
@@ -367,31 +376,28 @@ TARGET AUDIENCE: {target_audience}
 STRICT FACTUAL INTEGRITY: Preserve textbook facts and definitions accurately. Never fabricate unsupported claims.
 
 VISUAL RULES — CRITICAL FOR AI IMAGE QUALITY:
-  * STRICT SCENE SEPARATION — PRESENTER vs. CHARACTERS:
-    - A Presenter/Host (e.g. Maya) MUST ALWAYS be in her own SEPARATE scene with ONLY the presenter in the studio.
-    - Demo/character scenes MUST show ONLY those characters doing the exact activity. NEVER mix presenter + story characters in one frame.
-  * COMPLETE INTACT HUMAN & ANIMAL ANATOMY & FULL CLOTHING:
+{presenter_visual_rule}
+  * COMPLETE INTACT HUMAN & ANIMAL ANATOMY & NATURAL APPEARANCE:
     - ALWAYS use "medium-wide shot", "wide establishing shot", or "three-quarter length shot" showing FULLY CLOTHED humans from head to knees, and FULL-BODY animals from head to tail/feet (with limbs, wings, and tails clearly visible — NEVER just an animal's head or face).
-    - STRICTLY FORBIDDEN in visual_action: "upper body", "upper-body", "torso". Always state the exact full outfit in every scene.
+    - STRICTLY FORBIDDEN in visual_action: "upper body", "upper-body", "torso".
+    - HUMANS vs. ANIMALS: For HUMAN characters, always state their exact full outfit in every scene. For WILD/FABLE ANIMALS (crocodiles, monkeys, foxes, birds, lions, etc.), ALWAYS depict them as NATURAL WILD ANIMALS with natural fur, feathers, or scales and NO human clothing (unless the user explicitly asks for clothed animals).
     - NEVER use extreme close-ups of isolated body parts.
-  * MANDATORY CHARACTER, DRESS & SETTING CONSISTENCY BIBLE:
-    - Define `character_profiles` with FIXED head-to-toe appearance per character (skin, hair, exact clothing colors/fabrics, signature props).
+  * MANDATORY CHARACTER, APPEARANCE & SETTING CONSISTENCY BIBLE:
+    - Define `character_profiles` with FIXED appearance per character (for humans: skin, hair, exact clothing colors/fabrics, props; for animals: species, natural fur/scale colors, size, NO human clothes).
     - Define `primary_setting` with the fixed main location that NEVER changes arbitrarily between scenes.
-    - In EVERY `visual_action`, include ALL FOUR: (1) camera framing, (2) exact character outfit from character_profiles, (3) exact activity/pose/expression with specific emotion, (4) exact setting/lighting.
+    - In EVERY `visual_action`, include ALL FOUR: (1) camera framing, (2) exact character appearance (and outfit if human) from character_profiles, (3) exact activity/pose/expression with specific emotion, (4) exact setting/lighting.
   * DUAL-EMOTION SPLIT SCENE RULE: One emotion = one scene. NEVER show character transitioning emotions within a single scene's visual_action.
   * CHARACTER CAST INTEGRITY: Every key character introduced must appear in its own dedicated opening scene.
-  * NO ANIMAL CHIMERAS: When two different animals appear, give each its own dedicated scene or explicitly isolate them in visual_action.
+  * NO ANIMAL CHIMERAS: When two different animals appear, give each its own dedicated scene or explicitly isolate them in visual_action (e.g. "on the riverbank rests a green scaly crocodile; high on the mango tree branch sits a separate brown monkey").
   * NO text, lettering, or watermarks inside visual_action.
   * SAFETY: Family-friendly, wholesome descriptions only. Avoid physical contact words or resting on beds/mats.
-  * FOR PARENT & BABY / RBIQ: Both mother AND baby must appear together in every demonstration scene. Required learning props must be described in visual_action.
-  * FOR STORIES, FABLES, SCIENCE, HISTORY: Portray ONLY the actual story/topic subjects. Do NOT introduce Maya or presenters unless explicitly requested.
 
 Output JSON strictly adhering to this schema (You MUST generate at least {min_scenes} sequential scenes in the 'scenes' list):
 {{{{
   "title": "Engaging Story or Lesson Title",
   "introduction": "1-2 sentence hook introducing the topic",
   "character_profiles": {{{{
-    "Main Character Name": "Fixed age, gender, skin tone, face, hair/beard, exact head-to-toe clothing with colors and fabrics, and signature props — never changes across scenes"
+    "Main Character Name": "Fixed visual description — for humans: age, gender, skin, hair, exact head-to-toe clothing; for animals: species, natural fur/scale colors, build, NO human clothing"
   }}}},
   "primary_setting": "Fixed detailed main environment/location description consistent across the story",
   "target_duration": {target_duration},
