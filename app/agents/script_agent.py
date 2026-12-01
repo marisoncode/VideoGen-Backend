@@ -64,7 +64,8 @@ class ScriptAgent:
         chapter_topic: Optional[str] = None,
         target_audience: Optional[str] = None,
         target_duration: int = 120,
-        language: str = "en"
+        language: str = "en",
+        narration_mode: str = "story_voiceover"
     ) -> Dict[str, Any]:
         """
         Processes any raw input source into a list of structured scenes with titles, narrations,
@@ -127,7 +128,8 @@ class ScriptAgent:
             target_duration=target_duration,
             target_audience=audience_label,
             chapter_topic=chapter_topic,
-            language=language
+            language=language,
+            narration_mode=narration_mode
         )
 
         if groq_result and groq_result.get("scenes"):
@@ -291,7 +293,8 @@ class ScriptAgent:
         target_duration: int = 120,
         target_audience: str = "Middle School (Grade 6-8)",
         chapter_topic: Optional[str] = None,
-        language: str = "en"
+        language: str = "en",
+        narration_mode: str = "story_voiceover"
     ) -> Optional[Dict[str, Any]]:
         """
         Calls Groq API to screenwrite an educational video storyboard specifically calibrated
@@ -335,16 +338,38 @@ class ScriptAgent:
             )
         else:
             language_rule = ""
-        has_presenter_topic = bool(re.search(r'\b(maya|presenter|host|rbiq|mother|mom|baby|infant|toddler|parent)\b', text, re.IGNORECASE))
-        presenter_voice_rule = '- When an educator/host (such as Maya) is specified, she speaks in FIRST-PERSON ("I", "we", "you").\n' if has_presenter_topic else ''
-        presenter_visual_rule = (
-            "  * STRICT SCENE SEPARATION — PRESENTER vs. CHARACTERS:\n"
-            "    - A Presenter/Host (e.g. Maya) MUST ALWAYS be in her own SEPARATE scene with ONLY the presenter in the studio.\n"
-            "    - Demo/character scenes MUST show ONLY those characters doing the exact activity. NEVER mix presenter + story characters in one frame.\n"
-            "  * FOR PARENT & BABY / RBIQ: Both mother AND baby must appear together in every demonstration scene. Required learning props must be described in visual_action."
-            if has_presenter_topic
-            else "  * STRICT CAST RULE: Portray ONLY the actual characters/animals/subjects requested in the user's story or topic. NEVER invent any studio host, presenter, narrator character, or unrelated human."
+        n_mode = (narration_mode or "story_voiceover").strip().lower()
+        has_presenter_topic = (
+            n_mode == "presenter_plus_visuals"
+            or bool(re.search(r'\b(maya|presenter|host|rbiq|mother|mom|baby|infant|toddler|parent)\b', text, re.IGNORECASE))
         )
+        presenter_voice_rule = (
+            '- ON-SCREEN PRESENTER / NARRATOR MODE:\n'
+            '  * Scene 1 (Intro) MUST feature an on-screen Narrator/Presenter speaking warmly directly to the viewer ("Hello friends, today I want to share a wonderful story with you...") to introduce the topic/story.\n'
+            '  * The Final Scene (Outro) MUST bring the on-screen Narrator/Presenter back to wrap up the moral/lesson.\n'
+            '  * All middle scenes MUST use "Narrator: ..." voiceover and "[CharacterName]: ..." dialogue over the story visuals.\n'
+            if n_mode == "presenter_plus_visuals"
+            else (
+                '- When an educator/host (such as Maya) is specified, she speaks in FIRST-PERSON ("I", "we", "you").\n'
+                if has_presenter_topic else ''
+            )
+        )
+        if n_mode == "presenter_plus_visuals":
+            presenter_visual_rule = (
+                "  * STRICT SCENE SEPARATION — ON-SCREEN PRESENTER vs. STORY VISUALS (MANDATORY):\n"
+                "    - Scene 1 (Intro) and the Final Scene (Outro) MUST show ONLY the on-screen Narrator/Presenter alone in a warm, cozy storytelling studio or library setting — NEVER put story characters/animals in Scene 1 or Outro!\n"
+                "    - ALL middle scenes MUST show ONLY the story/concept characters and setting in action — NEVER put the presenter/host on screen in any middle scene!\n"
+                "    - Define the Presenter in `character_profiles` with a fixed outfit and appearance so Scene 1 and Outro look like the exact same person."
+            )
+        elif has_presenter_topic:
+            presenter_visual_rule = (
+                "  * STRICT SCENE SEPARATION — PRESENTER vs. CHARACTERS:\n"
+                "    - A Presenter/Host (e.g. Maya) MUST ALWAYS be in her own SEPARATE scene with ONLY the presenter in the studio.\n"
+                "    - Demo/character scenes MUST show ONLY those characters doing the exact activity. NEVER mix presenter + story characters in one frame.\n"
+                "  * FOR PARENT & BABY / RBIQ: Both mother AND baby must appear together in every demonstration scene. Required learning props must be described in visual_action."
+            )
+        else:
+            presenter_visual_rule = "  * STRICT CAST RULE (PURE VOICEOVER): Portray ONLY the actual characters/animals/subjects requested in the user's story or topic. NEVER invent or show any studio host, presenter, or narrator person on screen."
 
         prompt = f"""You are a master story director, curriculum screenwriter, and emotional cinematographer creating a richly detailed scene-by-scene storyboard for an AI video.
 

@@ -42,7 +42,8 @@ class DirectorAgent:
         background_music: str = "inspiring_educational",
         target_duration: int = 120,
         generate_images: bool = False,
-        language: str = "en"
+        language: str = "en",
+        narration_mode: str = "story_voiceover"
     ) -> Dict[str, Any]:
         """
         Stage 1: Autonomous creation flow up to the interactive approval board.
@@ -62,7 +63,8 @@ class DirectorAgent:
             chapter_topic=chapter_topic,
             target_audience=target_audience,
             target_duration=target_duration,
-            language=language
+            language=language,
+            narration_mode=narration_mode
         )
         raw_scenes = script_output["scenes"]
         project_title = script_output["title"]
@@ -117,6 +119,7 @@ class DirectorAgent:
             "title": project_title,
             "introduction": introduction,
             "language": lang_norm,
+            "narration_mode": narration_mode,
             "target_duration": target_duration,
             "target_audience": target_audience or "Middle School (Grade 6-8)",
             "estimated_total_duration": est_total,
