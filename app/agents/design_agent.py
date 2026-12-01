@@ -118,6 +118,38 @@ class DesignAgent:
                     for pkey in profiles:
                         if pkey.lower() in combined_scene_txt:
                             matched_names.append(pkey)
+                # Chimera guard: never inject 2+ different animal species into the same image prompt
+                animal_kw_re = re.compile(r'\b(monkey|monkeys|crocodile|crocodiles|fox|jackal|crow|bird|lion|tiger|bear|wolf|dog|puppy|cat|kitten|rabbit|deer|elephant|eagle|owl|sparrow|falcon|dragon|dinosaur|snake|horse)\b', re.IGNORECASE)
+                all_profile_animals = [p for p in profiles if animal_kw_re.search(f"{p} {profiles.get(p, '')}")]
+                animal_matches = [m for m in matched_names if m in all_profile_animals]
+                if len(animal_matches) > 1:
+                    primary_animal = animal_matches[0]
+                    matched_names = [m for m in matched_names if m not in animal_matches or m == primary_animal]
+                elif len(animal_matches) == 1:
+                    primary_animal = animal_matches[0]
+                else:
+                    primary_animal = None
+
+                # Strip references to OTHER animal species from action_clarified so FLUX never blends 2 species
+                if primary_animal and len(all_profile_animals) > 1:
+                    other_animals = [oa for oa in all_profile_animals if oa != primary_animal]
+                    for oa in other_animals:
+                        m_sp = animal_kw_re.search(f"{oa} {profiles.get(oa, '')}")
+                        if m_sp:
+                            sp_word = re.escape(m_sp.group(1))
+                            action_clarified = re.sub(
+                                rf'\b(at|to|with|toward|towards|for|beside|near|from)\s+(the\s+|a\s+)?{sp_word}s?\b',
+                                r'\1 the distance',
+                                action_clarified,
+                                flags=re.IGNORECASE,
+                            )
+                            action_clarified = re.sub(
+                                rf'\b(the\s+|a\s+)?{sp_word}s?(\'s)?\b',
+                                'another creature',
+                                action_clarified,
+                                flags=re.IGNORECASE,
+                            )
+
                 for mkey in matched_names:
                     pdesc = str(profiles[mkey]).strip()
                     if pdesc:

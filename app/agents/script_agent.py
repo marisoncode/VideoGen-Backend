@@ -388,7 +388,13 @@ VISUAL RULES — CRITICAL FOR AI IMAGE QUALITY:
     - In EVERY `visual_action`, include ALL FOUR: (1) camera framing, (2) exact character appearance (and outfit if human) from character_profiles, (3) exact activity/pose/expression with specific emotion, (4) exact setting/lighting.
   * DUAL-EMOTION SPLIT SCENE RULE: One emotion = one scene. NEVER show character transitioning emotions within a single scene's visual_action.
   * CHARACTER CAST INTEGRITY: Every key character introduced must appear in its own dedicated opening scene.
-  * NO ANIMAL CHIMERAS: When two different animals appear, give each its own dedicated scene or explicitly isolate them in visual_action (e.g. "on the riverbank rests a green scaly crocodile; high on the mango tree branch sits a separate brown monkey").
+  * NO ANIMAL CHIMERAS — STRICT ONE-SPECIES-PER-SCENE RULE (MANDATORY):
+    - AI image models (FLUX) ALWAYS merge two different animal species into mutant hybrids (like a monkey-headed crocodile or 2-headed animal) if both animals appear in the same `visual_action`!
+    - Therefore, you MUST use strict SHOT-REVERSE-SHOT cinematography:
+      * Each scene's `characters_present` and `visual_action` MUST feature ONLY ONE animal species!
+      * Example: Scene A shows ONLY the monkey high on the berry tree branch (do NOT mention the crocodile in Scene A's `visual_action` or `characters_present`). Scene B shows ONLY the crocodile in the river below looking up (do NOT mention the monkey in Scene B's `visual_action` or `characters_present`).
+      * NEVER put two different animal species (e.g. crocodile AND monkey, fox AND crow, lion AND mouse) in the same `visual_action` or `characters_present` list!
+    - Also, NEVER put capes, shirts, hats, or any clothing on wild animals unless the user explicitly asked for it.
   * NO text, lettering, or watermarks inside visual_action.
   * SAFETY: Family-friendly, wholesome descriptions only. Avoid physical contact words or resting on beds/mats.
 
