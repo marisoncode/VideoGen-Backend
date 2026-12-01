@@ -162,9 +162,9 @@ async def speech_to_text(file: UploadFile = File(...), language: Optional[str] =
     last_err = ""
 
     for api_key in api_keys:
-        for model in ["whisper-large-v3-turbo", "whisper-large-v3"]:
+        for model in ["whisper-large-v3", "whisper-large-v3-turbo"]:
             try:
-                data_fields = {"model": model, "response_format": "json"}
+                data_fields = {"model": model, "response_format": "json", "temperature": "0"}
                 if language and language.strip():
                     data_fields["language"] = language.strip()
                 res = http_requests.post(
