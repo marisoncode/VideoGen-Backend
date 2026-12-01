@@ -714,4 +714,104 @@ Textbook Source Content:
 
         return scenes
 
+    def translate_storyboard(
+        self,
+        title: str,
+        scenes: List[Dict[str, Any]],
+        target_language: str = "ta"
+    ) -> Dict[str, Any]:
+        """
+        Translates an existing storyboard's title, scene titles, narrations, and subtitles
+        into the target language ('en', 'ta', 'bilingual') WITHOUT altering images or visual prompts.
+        """
+        lang_norm = (target_language or "ta").strip().lower()
+        if lang_norm in ("ta", "tamil"):
+            lang_desc = "natural, expressive spoken Tamil (தமிழ் Unicode script)"
+        elif lang_norm in ("bilingual", "ta-en", "tanglish"):
+            lang_desc = "natural spoken Tamil (தமிழ் Unicode script) with simple everyday English terms where helpful"
+        else:
+            lang_desc = "natural, clear English"
+
+        azure_endpoint = (os.getenv("AZURE_OPENAI_ENDPOINT", "").strip() or getattr(settings, "AZURE_OPENAI_ENDPOINT", "").strip()).rstrip("/")
+        azure_key = os.getenv("AZURE_OPENAI_API_KEY", "").strip() or getattr(settings, "AZURE_OPENAI_API_KEY", "").strip()
+        azure_model = (os.getenv("AZURE_OPENAI_MODEL", "").strip() or getattr(settings, "AZURE_OPENAI_MODEL", "").strip() or "gpt-4.1-mini")
+
+        raw_keys = [
+            os.getenv("GROQ_API_KEY", "").strip() or getattr(settings, "GROQ_API_KEY", "").strip(),
+            os.getenv("GROQ_API_KEY_2", "").strip() or getattr(settings, "GROQ_API_KEY_2", "").strip(),
+        ]
+        api_keys = [k for k in raw_keys if k and k.startswith("gsk_")]
+        attempts = []
+        if azure_endpoint and azure_key:
+            attempts.append((f"{azure_endpoint}/chat/completions", {"api-key": azure_key, "Content-Type": "application/json"}, azure_model))
+        for k in api_keys:
+            for m in [self.GROQ_PRIMARY_MODEL, self.GROQ_FALLBACK_MODEL]:
+                attempts.append(("https://api.groq.com/openai/v1/chat/completions", {"Authorization": f"Bearer {k}", "Content-Type": "application/json"}, m))
+
+        if not attempts:
+            raise ValueError("No LLM API key configured for translation.")
+
+        compact_scenes = [
+            {
+                "scene_number": s.get("scene_number", i + 1),
+                "title": s.get("title", f"Scene {i + 1}"),
+                "narration": s.get("narration", ""),
+                "subtitle": s.get("subtitle", "")
+            }
+            for i, s in enumerate(scenes)
+        ]
+
+        prompt = (
+            f"Translate the following video storyboard text into {lang_desc}.\n"
+            "RULES:\n"
+            "- Keep the exact same number of scenes and scene_number order.\n"
+            "- If a narration line starts with a speaker prefix like 'Narrator:' or 'Monkey:', keep the speaker prefix in English before the colon, and translate only the spoken words after the colon.\n"
+            "- Return ONLY valid JSON matching: {\"title\": \"...\", \"scenes\": [{\"scene_number\": 1, \"title\": \"...\", \"narration\": \"...\", \"subtitle\": \"...\"}]}\n\n"
+            f"Input JSON:\n{json.dumps({'title': title, 'scenes': compact_scenes}, ensure_ascii=False)}"
+        )
+
+        last_err = ""
+        for endpoint_url, headers, model in attempts:
+            try:
+                payload = {
+                    "model": model,
+                    "messages": [
+                        {"role": "system", "content": "You are a professional story translator. Respond ONLY in valid JSON."},
+                        {"role": "user", "content": prompt}
+                    ],
+                    "response_format": {"type": "json_object"},
+                    "temperature": 0.2,
+                    "max_tokens": 8192
+                }
+                if "gpt-oss" in model:
+                    payload["reasoning_effort"] = "low"
+                res = _http_post(endpoint_url, headers=headers, json=payload, timeout=60)
+                if res.status_code == 200:
+                    parsed = self._safe_parse_json(res.json()["choices"][0]["message"]["content"])
+                    if parsed and parsed.get("scenes"):
+                        t_map = {int(ts.get("scene_number", idx + 1)): ts for idx, ts in enumerate(parsed["scenes"])}
+                        updated_scenes = []
+                        for idx, orig in enumerate(scenes):
+                            s_copy = dict(orig)
+                            s_num = int(orig.get("scene_number", idx + 1))
+                            ts = t_map.get(s_num) or (parsed["scenes"][idx] if idx < len(parsed["scenes"]) else None)
+                            if ts:
+                                if ts.get("title"):
+                                    s_copy["title"] = ts["title"]
+                                if ts.get("narration"):
+                                    s_copy["narration"] = ts["narration"]
+                                if ts.get("subtitle"):
+                                    s_copy["subtitle"] = re.sub(r'^\s*[A-Za-z][A-Za-z0-9 _\.-]{0,30}:\s*', '', ts["subtitle"]).strip()
+                            updated_scenes.append(s_copy)
+                        return {
+                            "title": parsed.get("title") or title,
+                            "scenes": updated_scenes,
+                            "language": lang_norm
+                        }
+                last_err = f"HTTP {res.status_code}: {res.text[:160]}"
+            except Exception as e:
+                last_err = str(e)
+
+        raise ValueError(f"Storyboard translation failed: {last_err}")
+
 script_agent = ScriptAgent()

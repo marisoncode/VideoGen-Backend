@@ -99,6 +99,11 @@ class CustomVideoPayload(BaseModel):
     subtitle_font: Optional[str] = "Arial"
     subtitle_style: Optional[str] = "clean_white"
 
+class TranslateStoryboardPayload(BaseModel):
+    title: Optional[str] = ""
+    scenes: List[Dict[str, Any]]
+    target_language: str = "ta"
+
 # Root
 @app.get("/")
 def read_root():
@@ -507,6 +512,28 @@ async def create_storyboard(
         "status": "success",
         **project_config
     }
+
+@app.post("/api/v1/studio/translate-storyboard")
+def translate_storyboard_endpoint(payload: TranslateStoryboardPayload):
+    """Translates an existing storyboard's narration/subtitles/titles while keeping all images untouched."""
+    try:
+        res = script_agent.translate_storyboard(
+            title=payload.title or "",
+            scenes=payload.scenes or [],
+            target_language=payload.target_language
+        )
+        lang_norm = res["language"]
+        is_tamil = lang_norm in ("ta", "tamil", "bilingual", "ta-en", "tanglish")
+        return {
+            "status": "ok",
+            "title": res["title"],
+            "scenes": res["scenes"],
+            "language": lang_norm,
+            "subtitle_font": "Nirmala UI" if is_tamil else "Arial",
+            "suggested_voice": "ta-IN-PallaviNeural" if is_tamil else "en-IN-NeerjaNeural"
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/v1/studio/regenerate-image")
 def regenerate_scene_image_endpoint(payload: RegenerateImagePayload):
