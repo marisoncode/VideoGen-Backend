@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     
     # API Keys
     GROQ_API_KEY: str = ""
+    GROQ_API_KEY_2: str = ""
     GEMINI_API_KEY: str = ""
     CLOUDFLARE_ACCOUNT_ID: str = ""
     CLOUDFLARE_API_TOKEN: str = ""
