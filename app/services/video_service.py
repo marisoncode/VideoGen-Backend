@@ -2,7 +2,7 @@ import os
 import re
 import subprocess
 from typing import List, Optional
-import imageio_ffmpeg
+import imageio_ffmpeg # type: ignore
 
 FFMPEG_BIN = imageio_ffmpeg.get_ffmpeg_exe()
 
