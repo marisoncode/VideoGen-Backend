@@ -383,9 +383,10 @@ VISUAL RULES — CRITICAL FOR AI IMAGE QUALITY:
     - HUMANS vs. ANIMALS: For HUMAN characters, always state their exact full outfit in every scene. For WILD/FABLE ANIMALS (crocodiles, monkeys, foxes, birds, lions, etc.), ALWAYS depict them as NATURAL WILD ANIMALS with natural fur, feathers, or scales and NO human clothing (unless the user explicitly asks for clothed animals).
     - NEVER use extreme close-ups of isolated body parts.
   * MANDATORY CHARACTER, APPEARANCE & SETTING CONSISTENCY BIBLE:
-    - Define `character_profiles` with FIXED appearance per character (for humans: skin, hair, exact clothing colors/fabrics, props; for animals: species, natural fur/scale colors, size, NO human clothes).
+    - Define `character_profiles` with FIXED NEUTRAL physical traits per character (for humans: age, gender, skin, hair, exact clothing colors/fabrics, props; for animals: species, natural fur/scale colors, size, NO human clothes).
+    - NEVER put facial expressions or emotions (like "warm smile", "happy", "playful") inside `character_profiles` — emotions change per scene and belong ONLY in `visual_action` and `facial_motion`!
     - Define `primary_setting` with the fixed main location that NEVER changes arbitrarily between scenes.
-    - In EVERY `visual_action`, include ALL FOUR: (1) camera framing, (2) exact character appearance (and outfit if human) from character_profiles, (3) exact activity/pose/expression with specific emotion, (4) exact setting/lighting.
+    - In EVERY `visual_action`, write a vivid, cinematic, story-driven description starting with the dramatic ACTION and EMOTION first: (1) camera framing + dramatic action & pose, (2) clear facial emotion, (3) character's exact appearance/outfit from `character_profiles`, (4) exact setting/lighting. Make sure a viewer can tell the exact story beat just by looking at the image!
   * DUAL-EMOTION SPLIT SCENE RULE: One emotion = one scene. NEVER show character transitioning emotions within a single scene's visual_action.
   * CHARACTER CAST INTEGRITY: Every key character introduced must appear in its own dedicated opening scene.
   * NO ANIMAL CHIMERAS — STRICT ONE-SPECIES-PER-SCENE RULE (MANDATORY):

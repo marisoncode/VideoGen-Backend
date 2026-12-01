@@ -153,22 +153,22 @@ class DesignAgent:
                 for mkey in matched_names:
                     pdesc = str(profiles[mkey]).strip()
                     if pdesc:
-                        locked_chars.append(f"{mkey} — exact consistent appearance: {pdesc}")
+                        locked_chars.append(f"{mkey} ({pdesc})")
 
             # Enforce locked setting/environment consistency
             scene_setting = (s.get("setting_location") or base_setting or "").strip()
 
+            # Story action and emotion MUST come FIRST so FLUX focuses on the scene beat, not a static portrait
             prompt_parts = [action_clarified]
             if custom_character and custom_character.strip():
                 prompt_parts.append(f"featuring {custom_character.strip()}")
             elif locked_chars:
-                # Always prepend character consistency anchor at the START of the prompt
-                prompt_parts = [f"CONSISTENT CHARACTER DESIGN — {'; '.join(locked_chars)}", action_clarified]
+                prompt_parts.append("; ".join(locked_chars))
 
             if custom_environment and custom_environment.strip():
                 prompt_parts.append(f"set in {custom_environment.strip()}")
             elif scene_setting:
-                prompt_parts.append(f"CONSISTENT SETTING — {scene_setting}")
+                prompt_parts.append(f"environment: {scene_setting}")
 
             prompt_parts.append(style["aesthetic"])
             if custom_design_prompt and custom_design_prompt.strip():
@@ -237,11 +237,7 @@ class DesignAgent:
             has_human = bool(re.search(r'\b(man|woman|elderly|person|grandmother|grandpa|grandfather|child|boy|girl|king|queen|knight|prince|princess|chef|farmer|villager|dadi|maya|presenter|host|teacher|doctor|scientist|astronaut|explorer|warrior|hero|seller|peddler|hat seller)\b', combined_text, re.IGNORECASE))
             if has_human:
                 if not any(k in s.lower() for k in ["medium shot", "medium-wide", "three-quarter", "wide shot", "wide establishing", "low-angle", "character portrait", "full body", "full-body", "connected head", "two-character"]):
-                    s = f"medium-wide shot of fully clothed character with complete natural connected head, neck, and attire, {s}"
-                if "two arms and two legs" not in s.lower() and "natural anatomy" not in s.lower():
-                    s += ", natural human anatomy with exactly two arms and two legs"
-                if re.search(r'\b(sleep|sleeping|asleep|nap|napping|resting|seated)\b', s, re.IGNORECASE) and "beside" not in s.lower():
-                    s += ", seated naturally with legs resting neatly in front and any carried props placed separately beside them on the ground"
+                    s = f"medium-wide shot of fully clothed character, {s}"
 
         # 2B. Material Grounding (Only for parent-child / baby RBIQ lessons):
         if is_parent_child:
@@ -300,14 +296,14 @@ class DesignAgent:
                     "complete animal", "cohesive animal", "natural connected", "connected body"
                 ])
                 if not already_grounded:
-                    s = f"complete full-body {animal_key} shown from head to tail with {body_parts} clearly visible — NOT just a head or face, {s}"
+                    s = f"wide shot showing full-body {animal_key} from head to tail with {body_parts}, {s}"
                     animal_grounded = True
                     break
 
         if not animal_grounded:
             has_animal = bool(re.search(r'\b(animal|animals|creature|wildlife|frog|turtle|tortoise|hare|giraffe|zebra|penguin|duck|swan|goat|sheep|cow|buffalo|camel|kangaroo|squirrel|parrot|peacock|fox|jackal|crow|bird|lion|tiger|bear|wolf|dog|puppy|cat|rabbit|deer|monkey|monkeys|elephant|eagle|owl|sparrow|falcon|crocodile|dragon|dinosaur|snake|horse)\b', combined_text, re.IGNORECASE))
             if has_animal and not any(k in s.lower() for k in ["connected head", "cohesive animal", "complete animal", "avian anatomy", "connected body", "natural connected", "full-body", "full body", "head to tail"]):
-                s = f"cohesive wide shot showing complete full-body animal anatomy from head to tail and feet — NOT just a head or face, {s}"
+                s = f"wide shot showing full-body animal from head to tail, {s}"
 
         # 3. Character Model Consistency: Fox / Jackal in Disney Pixar style
         # FLUX produces deformed deer when prompted with 'golden jackal'. Re-anchoring to cute Pixar fox guarantees adorable results.
