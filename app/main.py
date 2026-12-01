@@ -461,6 +461,7 @@ async def create_storyboard(
     background_music: Optional[str] = Form("inspiring_educational"),
     target_duration: int = Form(120),
     generate_images: bool = Form(False),
+    language: Optional[str] = Form("en"),
     file: Optional[UploadFile] = File(None)
 ):
     """
@@ -492,7 +493,8 @@ async def create_storyboard(
             voice=voice or "Reference Voice Clone (100% Match)",
             background_music=background_music or "inspiring_educational",
             target_duration=target_duration,
-            generate_images=generate_images
+            generate_images=generate_images,
+            language=(language or "en").strip().lower()
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

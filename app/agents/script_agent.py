@@ -63,7 +63,8 @@ class ScriptAgent:
         live_url: Optional[str] = None,
         chapter_topic: Optional[str] = None,
         target_audience: Optional[str] = None,
-        target_duration: int = 120
+        target_duration: int = 120,
+        language: str = "en"
     ) -> Dict[str, Any]:
         """
         Processes any raw input source into a list of structured scenes with titles, narrations,
@@ -125,7 +126,8 @@ class ScriptAgent:
             default_topic=title,
             target_duration=target_duration,
             target_audience=audience_label,
-            chapter_topic=chapter_topic
+            chapter_topic=chapter_topic,
+            language=language
         )
 
         if groq_result and groq_result.get("scenes"):
@@ -288,7 +290,8 @@ class ScriptAgent:
         default_topic: str,
         target_duration: int = 120,
         target_audience: str = "Middle School (Grade 6-8)",
-        chapter_topic: Optional[str] = None
+        chapter_topic: Optional[str] = None,
+        language: str = "en"
     ) -> Optional[Dict[str, Any]]:
         """
         Calls Groq API to screenwrite an educational video storyboard specifically calibrated
@@ -317,6 +320,21 @@ class ScriptAgent:
         words_per_scene = max(25, round(total_target_words / avg_scenes))
 
         topic_instruction = f"Focus strictly on explaining: '{chapter_topic}'." if chapter_topic else "Explain the core educational concepts thoroughly."
+        lang_code = (language or "en").strip().lower()
+        if lang_code in ("ta", "tamil"):
+            language_rule = (
+                "\nLANGUAGE RULE — TAMIL NARRATION + ENGLISH VISUALS (CRITICAL):\n"
+                "- Write `title`, `introduction`, `narration`, and `subtitle` in natural, clear spoken TAMIL (தமிழ் Unicode script) suitable for voiceover.\n"
+                "- Write `character_profiles`, `primary_setting`, `setting_location`, `visual_action`, and `facial_motion` strictly in ENGLISH so the AI image/video models render accurately!\n"
+            )
+        elif lang_code in ("bilingual", "ta-en", "tanglish"):
+            language_rule = (
+                "\nLANGUAGE RULE — TAMIL + ENGLISH BILINGUAL NARRATION + ENGLISH VISUALS:\n"
+                "- Write `title`, `introduction`, `narration`, and `subtitle` in natural spoken Tamil (தமிழ்) using simple everyday English terms where natural.\n"
+                "- Write `character_profiles`, `primary_setting`, `setting_location`, `visual_action`, and `facial_motion` strictly in ENGLISH!\n"
+            )
+        else:
+            language_rule = ""
         has_presenter_topic = bool(re.search(r'\b(maya|presenter|host|rbiq|mother|mom|baby|infant|toddler|parent)\b', text, re.IGNORECASE))
         presenter_voice_rule = '- When an educator/host (such as Maya) is specified, she speaks in FIRST-PERSON ("I", "we", "you").\n' if has_presenter_topic else ''
         presenter_visual_rule = (
@@ -376,7 +394,7 @@ SPOKEN NARRATION VOICE & PERSPECTIVE:
 - STRICTLY FORBIDDEN: Third-person stage directions in narration. The narration is what is spoken aloud, not stage directions.
 
 TARGET AUDIENCE: {target_audience}
-{topic_instruction}
+{topic_instruction}{language_rule}
 STRICT FACTUAL INTEGRITY: Preserve textbook facts and definitions accurately. Never fabricate unsupported claims.
 
 VISUAL RULES — CRITICAL FOR AI IMAGE QUALITY:

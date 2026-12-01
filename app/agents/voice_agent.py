@@ -24,6 +24,18 @@ class VoiceAgent:
             "gender": "Female"
         },
         {
+            "id": "ta-IN-PallaviNeural",
+            "name": "Tamil - Pallavi (Female)",
+            "locale": "Tamil (India)",
+            "gender": "Female"
+        },
+        {
+            "id": "ta-IN-ValluvarNeural",
+            "name": "Tamil - Valluvar (Male)",
+            "locale": "Tamil (India)",
+            "gender": "Male"
+        },
+        {
             "id": "en-IN-NeerjaNeural",
             "name": "Indian English (Neerja)",
             "locale": "Studio Indian English",

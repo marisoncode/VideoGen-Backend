@@ -18,6 +18,18 @@ AVAILABLE_VOICES = [
         "locale": "en-IN (Cloned)"
     },
     {
+        "id": "ta-IN-PallaviNeural",
+        "name": "Pallavi (Warm Tamil Female)",
+        "gender": "Female",
+        "locale": "ta-IN"
+    },
+    {
+        "id": "ta-IN-ValluvarNeural",
+        "name": "Valluvar (Clear Tamil Male)",
+        "gender": "Male",
+        "locale": "ta-IN"
+    },
+    {
         "id": "en-IN-NeerjaNeural",
         "name": "Neerja (Warm Indian English Female)",
         "gender": "Female",
@@ -186,16 +198,22 @@ class TTSService:
                 return cloned
             voice = "en-IN-NeerjaNeural"
 
-        # 2. Microsoft Edge Neural TTS
+        # 2. Microsoft Edge Neural TTS (auto-switch to Tamil neural voice if text contains Tamil script)
+        has_tamil = bool(re.search(r'[\u0B80-\u0BFF]', clean_text))
+        if has_tamil and not str(voice).startswith("ta-"):
+            is_male_pref = any(m.lower() in str(voice).lower() for m in ["guy", "prabhat", "ryan", "christopher", "valluvar", "male"])
+            voice = "ta-IN-ValluvarNeural" if is_male_pref else "ta-IN-PallaviNeural"
+
         if is_online():
             try:
                 asyncio.run(cls._generate_edge_tts(clean_text, output_path, voice))
                 if os.path.exists(output_path) and os.path.getsize(output_path) > 1000:
                     return output_path
             except Exception as e:
-                if voice != "en-US-JennyNeural":
+                fallback_voice = "ta-IN-PallaviNeural" if has_tamil else "en-US-JennyNeural"
+                if voice != fallback_voice:
                     try:
-                        asyncio.run(cls._generate_edge_tts(clean_text, output_path, "en-US-JennyNeural"))
+                        asyncio.run(cls._generate_edge_tts(clean_text, output_path, fallback_voice))
                         if os.path.exists(output_path) and os.path.getsize(output_path) > 1000:
                             return output_path
                     except Exception:

@@ -41,7 +41,8 @@ class DirectorAgent:
         voice: str = "Reference Voice Clone (100% Match)",
         background_music: str = "inspiring_educational",
         target_duration: int = 120,
-        generate_images: bool = False
+        generate_images: bool = False,
+        language: str = "en"
     ) -> Dict[str, Any]:
         """
         Stage 1: Autonomous creation flow up to the interactive approval board.
@@ -60,7 +61,8 @@ class DirectorAgent:
             live_url=live_url,
             chapter_topic=chapter_topic,
             target_audience=target_audience,
-            target_duration=target_duration
+            target_duration=target_duration,
+            language=language
         )
         raw_scenes = script_output["scenes"]
         project_title = script_output["title"]
@@ -107,17 +109,21 @@ class DirectorAgent:
                 s["image_path"] = ""
                 s["image_history"] = []
 
+        lang_norm = (language or "en").strip().lower()
+        default_sub_font = "Nirmala UI" if lang_norm in ("ta", "tamil", "bilingual", "ta-en", "tanglish") else "Arial"
+
         # 4. Save to project_input.json for persistent state
         project_config = {
             "title": project_title,
             "introduction": introduction,
+            "language": lang_norm,
             "target_duration": target_duration,
             "target_audience": target_audience or "Middle School (Grade 6-8)",
             "estimated_total_duration": est_total,
             "voice": voice,
             "background_music": background_music,
             "design_style": design_style,
-            "subtitle_font": "Arial",
+            "subtitle_font": default_sub_font,
             "subtitle_style": "clean_white",
             "custom_character": custom_character or "",
             "custom_environment": custom_environment or "",
