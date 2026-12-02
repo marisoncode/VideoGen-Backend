@@ -507,6 +507,9 @@ async def create_storyboard(
     language: Optional[str] = Form("en"),
     narration_mode: Optional[str] = Form("presenter_plus_visuals"),
     avatar_id: Optional[str] = Form(None),
+    custom_avatar_preview_url: Optional[str] = Form(None),
+    custom_avatar_local_path: Optional[str] = Form(None),
+    custom_avatar_name: Optional[str] = Form(None),
     file: Optional[UploadFile] = File(None)
 ):
     """
@@ -524,10 +527,20 @@ async def create_storyboard(
     n_mode_clean = (narration_mode or "presenter_plus_visuals").strip().lower()
     selected_avatar = None
     if n_mode_clean == "presenter_plus_visuals":
-        available_avatars = _resolve_preset_avatars()
-        if available_avatars:
-            aid = (avatar_id or "").strip().lower()
-            selected_avatar = next((a for a in available_avatars if a["id"] == aid), available_avatars[0])
+        aid = (avatar_id or "").strip().lower()
+        if aid == "custom" and custom_avatar_preview_url and custom_avatar_local_path:
+            selected_avatar = {
+                "id": "custom",
+                "name": (custom_avatar_name or "Custom Presenter").strip() or "Custom Presenter",
+                "role": "Custom Uploaded Presenter",
+                "gender": "presenter",
+                "preview_url": custom_avatar_preview_url.strip(),
+                "local_path": custom_avatar_local_path.strip(),
+            }
+        else:
+            available_avatars = _resolve_preset_avatars()
+            if available_avatars:
+                selected_avatar = next((a for a in available_avatars if a["id"] == aid), available_avatars[0])
 
     try:
         project_config = director_agent.create_autonomous_storyboard(
