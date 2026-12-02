@@ -814,4 +814,79 @@ Textbook Source Content:
 
         raise ValueError(f"Storyboard translation failed: {last_err}")
 
+    def split_scene_narration(
+        self,
+        scene_title: str,
+        narration: str,
+        story_title: str = "",
+        language: str = "en",
+        next_scene_narration: str = ""
+    ) -> Dict[str, str]:
+        """
+        Uses LLM to cleanly split or expand one scene's narration into two consecutive,
+        continuous spoken beats so an inserted scene always narrates smoothly with zero silence.
+        """
+        raw_keys = [
+            os.getenv("GROQ_API_KEY", "").strip() or getattr(settings, "GROQ_API_KEY", "").strip(),
+            os.getenv("GROQ_API_KEY_2", "").strip() or getattr(settings, "GROQ_API_KEY_2", "").strip(),
+        ]
+        api_keys = [k for k in raw_keys if k and k.startswith("gsk_")]
+        azure_endpoint = (os.getenv("AZURE_OPENAI_ENDPOINT", "").strip() or getattr(settings, "AZURE_OPENAI_ENDPOINT", "").strip()).rstrip("/")
+        azure_key = os.getenv("AZURE_OPENAI_API_KEY", "").strip() or getattr(settings, "AZURE_OPENAI_API_KEY", "").strip()
+        azure_model = (os.getenv("AZURE_OPENAI_MODEL", "").strip() or getattr(settings, "AZURE_OPENAI_MODEL", "").strip() or "gpt-4.1-mini")
+
+        attempts = []
+        if azure_endpoint and azure_key:
+            attempts.append((f"{azure_endpoint}/chat/completions", {"api-key": azure_key, "Content-Type": "application/json"}, azure_model))
+        for k in api_keys:
+            for m in [self.GROQ_PRIMARY_MODEL, self.GROQ_FALLBACK_MODEL]:
+                attempts.append(("https://api.groq.com/openai/v1/chat/completions", {"Authorization": f"Bearer {k}", "Content-Type": "application/json"}, m))
+
+        lang_norm = (language or "en").strip().lower()
+        lang_hint = "Tamil (தமிழ் Unicode script)" if lang_norm in ("ta", "tamil", "bilingual") else "English"
+        prompt = (
+            f"Story title: {story_title or 'Story'}\n"
+            f"Current scene title: {scene_title}\n"
+            f"Current scene narration: {narration}\n"
+            f"Following scene narration (for continuity): {next_scene_narration or '(end of story)'}\n\n"
+            f"Split or naturally expand the current scene into TWO consecutive spoken beats in {lang_hint} so a second visual image can be shown right after the first, with continuous storytelling and NO silence.\n"
+            "RULES:\n"
+            "- Keep speaker prefixes (like 'Narrator:' or 'Monkey:') in English if present.\n"
+            "- Neither part1_narration nor part2_narration may be empty.\n"
+            "- Return ONLY valid JSON: "
+            "{\"part1_narration\": \"...\", \"part1_subtitle\": \"...\", \"part2_title\": \"...\", \"part2_narration\": \"...\", \"part2_subtitle\": \"...\"}"
+        )
+
+        for endpoint_url, headers, model in attempts:
+            try:
+                payload = {
+                    "model": model,
+                    "messages": [
+                        {"role": "system", "content": "You split a story scene into two continuous spoken beats. Respond ONLY in valid JSON."},
+                        {"role": "user", "content": prompt}
+                    ],
+                    "response_format": {"type": "json_object"},
+                    "temperature": 0.25,
+                    "max_tokens": 1024
+                }
+                if "gpt-oss" in model:
+                    payload["reasoning_effort"] = "low"
+                res = _http_post(endpoint_url, headers=headers, json=payload, timeout=30)
+                if res.status_code == 200:
+                    parsed = self._safe_parse_json(res.json()["choices"][0]["message"]["content"])
+                    if parsed and parsed.get("part1_narration") and parsed.get("part2_narration"):
+                        p1_sub = re.sub(r'^\s*[A-Za-z][A-Za-z0-9 _\.-]{0,30}:\s*', '', parsed.get("part1_subtitle") or parsed["part1_narration"]).strip()[:130]
+                        p2_sub = re.sub(r'^\s*[A-Za-z][A-Za-z0-9 _\.-]{0,30}:\s*', '', parsed.get("part2_subtitle") or parsed["part2_narration"]).strip()[:130]
+                        return {
+                            "part1_narration": parsed["part1_narration"].strip(),
+                            "part1_subtitle": p1_sub,
+                            "part2_title": (parsed.get("part2_title") or f"{scene_title} (Part 2)").strip(),
+                            "part2_narration": parsed["part2_narration"].strip(),
+                            "part2_subtitle": p2_sub,
+                        }
+            except Exception:
+                continue
+
+        raise ValueError("Could not split scene narration with AI.")
+
 script_agent = ScriptAgent()

@@ -104,6 +104,13 @@ class TranslateStoryboardPayload(BaseModel):
     scenes: List[Dict[str, Any]]
     target_language: str = "ta"
 
+class SplitScenePayload(BaseModel):
+    story_title: Optional[str] = ""
+    scene_title: Optional[str] = ""
+    narration: str
+    next_scene_narration: Optional[str] = ""
+    language: Optional[str] = "en"
+
 # Root
 @app.get("/")
 def read_root():
@@ -532,6 +539,21 @@ def translate_storyboard_endpoint(payload: TranslateStoryboardPayload):
             "subtitle_font": "Nirmala UI" if is_tamil else "Arial",
             "suggested_voice": "ta-IN-PallaviNeural" if is_tamil else "en-IN-NeerjaNeural"
         }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/v1/studio/split-scene")
+def split_scene_endpoint(payload: SplitScenePayload):
+    """Splits/expands a single scene's narration into two continuous spoken beats for scene insertion."""
+    try:
+        res = script_agent.split_scene_narration(
+            scene_title=payload.scene_title or "Scene",
+            narration=payload.narration or "",
+            story_title=payload.story_title or "",
+            language=payload.language or "en",
+            next_scene_narration=payload.next_scene_narration or ""
+        )
+        return {"status": "ok", **res}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
