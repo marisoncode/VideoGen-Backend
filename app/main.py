@@ -143,6 +143,8 @@ PRESET_AVATARS_CATALOG = [
     {"id": "arjun", "name": "Prof. Arjun", "role": "Library Professor", "gender": "male", "filename": "avatar_arjun.jpg"},
     {"id": "priya", "name": "Priya", "role": "Animated Storyteller", "gender": "female", "filename": "avatar_priya.jpg"},
     {"id": "vikram", "name": "Vikram", "role": "Animated Studio Host", "gender": "male", "filename": "avatar_vikram.jpg"},
+    {"id": "kabir", "name": "Kabir", "role": "Creative Studio Mentor", "gender": "male", "filename": "avatar_kabir.jpg"},
+    {"id": "ananya", "name": "Ananya", "role": "Interactive Story Host", "gender": "female", "filename": "avatar_ananya.jpg"},
 ]
 
 def _resolve_preset_avatars():
