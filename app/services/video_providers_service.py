@@ -553,5 +553,52 @@ class VideoProvidersService:
 
         return None
 
+    def try_magic_hour_talking_avatar(
+        self,
+        image_path: str,
+        audio_path: str,
+        duration_sec: float = 5.0,
+        output_dir: Optional[str] = None
+    ) -> Optional[str]:
+        """Animates a presenter/avatar image with audio-synced lip movement via Magic Hour ai_talking_photo."""
+        api_key = self.get_magic_hour_key()
+        if not api_key or not os.path.exists(image_path) or not os.path.exists(audio_path):
+            return None
+
+        out_folder = output_dir or os.path.join(settings.BASE_DIR, "storage", "visual_cache", "magic_hour_avatar_clips")
+        os.makedirs(out_folder, exist_ok=True)
+        end_sec = float(max(1.0, min(60.0, float(duration_sec or 5.0))))
+
+        try:
+            from magic_hour import Client
+            client = Client(token=api_key)
+            self._log("MagicHour-Avatar", f"Generating lip-synced talking avatar (duration={end_sec:.1f}s)...")
+            res = client.v1.ai_talking_photo.generate(
+                assets={
+                    "image_file_path": image_path,
+                    "audio_file_path": audio_path,
+                },
+                start_seconds=0.0,
+                end_seconds=end_sec,
+                resolution="720p",
+                wait_for_completion=True,
+                download_outputs=True,
+                download_directory=out_folder,
+            )
+            downloaded = getattr(res, "downloaded_paths", None) or []
+            for p in downloaded:
+                if p and os.path.exists(p):
+                    self._log("MagicHour-Avatar", f"Saved lip-synced avatar clip: {p}")
+                    return p
+            mp4s = [os.path.join(out_folder, f) for f in os.listdir(out_folder) if f.lower().endswith(".mp4")]
+            if mp4s:
+                newest = sorted(mp4s, key=os.path.getmtime, reverse=True)[0]
+                self._log("MagicHour-Avatar", f"Saved lip-synced avatar clip: {newest}")
+                return newest
+        except Exception as e:
+            self._log("MagicHour-Avatar", f"Notice: {e}")
+
+        return None
+
 
 video_providers_service = VideoProvidersService()

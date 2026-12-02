@@ -30,7 +30,8 @@ class VideoAgent:
         scene_index: int = 0,
         speaker_name: Optional[str] = None,
         subtitle_font: str = "Arial",
-        subtitle_style: str = "clean_white"
+        subtitle_style: str = "clean_white",
+        is_avatar: bool = False
     ) -> Dict[str, Any]:
         """
         Produces an individual animated 1080p video clip synchronized with audio narration and subtitles.
@@ -38,6 +39,20 @@ class VideoAgent:
         dur = video_service.get_audio_duration(audio_path)
         animation_clip = None
         method_used = "camera_motion"
+
+        # 0. If this is an Avatar / Presenter scene, prioritize audio-synced Talking Avatar lip-sync
+        if is_avatar and image_path and audio_path and video_providers_service.is_magic_hour_configured():
+            try:
+                avatar_clip = video_providers_service.try_magic_hour_talking_avatar(
+                    image_path=image_path,
+                    audio_path=audio_path,
+                    duration_sec=dur
+                )
+                if avatar_clip and os.path.exists(avatar_clip):
+                    animation_clip = avatar_clip
+                    method_used = "magic_hour_talking_avatar"
+            except Exception as e:
+                print(f"[VideoAgent] Talking Avatar notice on scene {scene_index + 1}: {e}")
 
         # 1. Try WaveSpeed AI if configured
         if not animation_clip and image_path and motion_prompt and video_providers_service.is_wavespeed_configured():

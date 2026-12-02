@@ -137,6 +137,7 @@ class PipelineService:
 
                 clip_path = os.path.join(work_dir, f"clip_{s_num}.mp4")
                 speaker_name = scene.get("speaker_name") or scene.get("name_card") or ""
+                is_avatar_scene = bool(scene.get("is_avatar", False))
 
                 # 3. VideoAgent: Produces Animated Video Clip with Subtitles & Speaker Badge
                 clip_info = video_agent.animate_or_motion_clip(
@@ -151,7 +152,8 @@ class PipelineService:
                     scene_index=idx,
                     speaker_name=speaker_name,
                     subtitle_font=subtitle_font,
-                    subtitle_style=subtitle_style
+                    subtitle_style=subtitle_style,
+                    is_avatar=is_avatar_scene
                 )
 
                 clips.append(clip_path)
