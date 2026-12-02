@@ -158,27 +158,37 @@ class DesignAgent:
             # Enforce locked setting/environment consistency
             scene_setting = (s.get("setting_location") or base_setting or "").strip()
 
-            # Story action and emotion MUST come FIRST so FLUX focuses on the scene beat, not a static portrait
-            prompt_parts = [action_clarified]
+            # Block 1: Character Appearance & Setting
+            appearance_parts = []
             if custom_character and custom_character.strip():
-                prompt_parts.append(f"featuring {custom_character.strip()}")
+                appearance_parts.append(f"featuring {custom_character.strip()}")
             elif locked_chars:
-                prompt_parts.append("; ".join(locked_chars))
+                appearance_parts.append("; ".join(locked_chars))
 
             if custom_environment and custom_environment.strip():
-                prompt_parts.append(f"set in {custom_environment.strip()}")
+                appearance_parts.append(f"set in {custom_environment.strip()}")
             elif scene_setting:
-                prompt_parts.append(f"environment: {scene_setting}")
+                appearance_parts.append(f"environment: {scene_setting}")
 
-            prompt_parts.append(style["aesthetic"])
+            # Block 2: Main Activity / Scene Action & Emotion
+            activity_block = action_clarified.strip()
+
+            # Block 3: Screen Ratio, Art Style & Render Settings
+            screen_parts = [style["aesthetic"]]
             if custom_design_prompt and custom_design_prompt.strip():
-                prompt_parts.append(custom_design_prompt.strip())
-            prompt_parts.append(style["render_suffix"])
+                screen_parts.append(custom_design_prompt.strip())
+            screen_parts.append(style["render_suffix"])
 
             if groq_motion and len(groq_motion.strip()) > 3 and "N/A" not in groq_motion:
                 facial_motion = groq_motion.strip()
 
-            full_image_prompt = ", ".join(prompt_parts)
+            blocks = []
+            if appearance_parts:
+                blocks.append(", ".join(appearance_parts))
+            blocks.append(activity_block)
+            blocks.append(", ".join(screen_parts))
+
+            full_image_prompt = "\n\n".join(blocks)
 
             s["image_prompt"] = full_image_prompt
             s["motion_prompt"] = facial_motion
