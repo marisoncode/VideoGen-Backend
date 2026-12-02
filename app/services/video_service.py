@@ -241,7 +241,7 @@ class VideoService:
 
         if has_motion:
             filter_complex = (
-                f"[0:v]scale=2560:1440,setsar=1,"
+                f"[0:v]scale=2560:1440:force_original_aspect_ratio=increase,crop=2560:1440:(iw-ow)/2:(ih-oh)*0.28,setsar=1,"
                 f"zoompan=z='{z_expr}':x='{x_expr}':y='{y_expr}':d={d_frames}:s={width}x{height}:fps={fps}"
                 f"{sub_filter}"
                 f"{drawtext_filter}[v]"
@@ -259,9 +259,9 @@ class VideoService:
                 output_clip_path
             ]
         else:
-            # Static fallback with centered aspect framing
+            # Fill 1920x1080 widescreen cleanly without black pillarbox bars (upper-center crop preserves heads/faces)
             filter_complex = (
-                f"[0:v]scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1"
+                f"[0:v]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}:(iw-ow)/2:(ih-oh)*0.28,setsar=1"
                 f"{sub_filter}"
                 f"{drawtext_filter}[v]"
             )
