@@ -159,7 +159,7 @@ class VideoAgent:
                 output_clip_path=output_clip_path,
                 narration=narration,
                 speaker_name=speaker_name,
-                motion_style=motion_style or "zoom_in",
+                motion_style=motion_style or "none",
                 scene_index=scene_index,
                 subtitle_font=subtitle_font,
                 subtitle_style=subtitle_style

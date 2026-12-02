@@ -75,7 +75,7 @@ class PipelineService:
                 subtitle = scene.get("subtitle") or narration
                 raw_img = scene.get("image_path") or scene.get("preview_url") or ""
                 motion_prompt = scene.get("motion_prompt") or ""
-                motion_style = scene.get("motion_style") or "zoom_in"
+                motion_style = scene.get("motion_style") or "none"
                 scene_voice = (scene.get("voice") or "").strip() or voice
 
                 progress_val = 15 + int((idx / total_scenes) * 70)

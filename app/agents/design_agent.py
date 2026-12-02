@@ -192,7 +192,7 @@ class DesignAgent:
 
             s["image_prompt"] = full_image_prompt
             s["motion_prompt"] = facial_motion
-            s["motion_style"] = auto_motions[idx % len(auto_motions)]
+            s["motion_style"] = "none"
             s["design_style"] = style_id
 
             designed_scenes.append(s)
