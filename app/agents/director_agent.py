@@ -43,7 +43,8 @@ class DirectorAgent:
         target_duration: int = 120,
         generate_images: bool = False,
         language: str = "en",
-        narration_mode: str = "presenter_plus_visuals"
+        narration_mode: str = "presenter_plus_visuals",
+        selected_avatar: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
         Stage 1: Autonomous creation flow up to the interactive approval board.
@@ -64,7 +65,8 @@ class DirectorAgent:
             target_audience=target_audience,
             target_duration=target_duration,
             language=language,
-            narration_mode=narration_mode
+            narration_mode=narration_mode,
+            selected_avatar=selected_avatar
         )
         raw_scenes = script_output["scenes"]
         project_title = script_output["title"]
@@ -72,6 +74,7 @@ class DirectorAgent:
         est_total = script_output.get("estimated_total_duration", target_duration)
 
         # 2. Design Agent infuses visual art direction and character prompts
+        n_mode_norm = (narration_mode or "presenter_plus_visuals").strip().lower()
         designed_scenes = design_agent.design_scenes(
             scenes=raw_scenes,
             style_id=design_style or "pixar_3d",
@@ -79,7 +82,9 @@ class DirectorAgent:
             custom_environment=custom_environment,
             custom_design_prompt=custom_design_prompt,
             character_profiles=script_output.get("character_profiles"),
-            primary_setting=script_output.get("primary_setting")
+            primary_setting=script_output.get("primary_setting"),
+            narration_mode=n_mode_norm,
+            selected_avatar=selected_avatar
         )
 
         # Preserve estimated_duration, concept_summary, source_reference
@@ -113,13 +118,38 @@ class DirectorAgent:
 
         lang_norm = (language or "en").strip().lower()
         default_sub_font = "Nirmala UI" if lang_norm in ("ta", "tamil", "bilingual", "ta-en", "tanglish") else "Arial"
+        n_mode_norm = (narration_mode or "presenter_plus_visuals").strip().lower()
+
+        # Apply selected presenter avatar ONLY to Intro (first) and Outro (last) scenes in presenter_plus_visuals mode;
+        # in pure voiceover mode, ensure no scenes have is_avatar enabled.
+        if n_mode_norm == "presenter_plus_visuals" and selected_avatar and scenes_with_images:
+            last_idx = len(scenes_with_images) - 1
+            for idx, s in enumerate(scenes_with_images):
+                if idx == 0 or (last_idx > 0 and idx == last_idx):
+                    s["is_avatar"] = True
+                    s["image_path"] = selected_avatar.get("local_path", "")
+                    s["preview_url"] = selected_avatar.get("preview_url", "")
+                    s["speaker_name"] = selected_avatar.get("name", s.get("speaker_name", ""))
+                    s["image_history"] = [{
+                        "preview_url": selected_avatar.get("preview_url", ""),
+                        "image_path": selected_avatar.get("local_path", ""),
+                        "image_prompt": s.get("image_prompt", ""),
+                        "label": f"Presenter: {selected_avatar.get('name', 'Avatar')}",
+                        "timestamp": time.time()
+                    }]
+                else:
+                    s["is_avatar"] = False
+        else:
+            for s in scenes_with_images:
+                s["is_avatar"] = False
 
         # 4. Save to project_input.json for persistent state
         project_config = {
             "title": project_title,
             "introduction": introduction,
             "language": lang_norm,
-            "narration_mode": narration_mode,
+            "narration_mode": n_mode_norm,
+            "selected_avatar": selected_avatar if n_mode_norm == "presenter_plus_visuals" else None,
             "target_duration": target_duration,
             "target_audience": target_audience or "Middle School (Grade 6-8)",
             "estimated_total_duration": est_total,

@@ -65,7 +65,8 @@ class ScriptAgent:
         target_audience: Optional[str] = None,
         target_duration: int = 120,
         language: str = "en",
-        narration_mode: str = "presenter_plus_visuals"
+        narration_mode: str = "presenter_plus_visuals",
+        selected_avatar: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
         Processes any raw input source into a list of structured scenes with titles, narrations,
@@ -129,7 +130,8 @@ class ScriptAgent:
             target_audience=audience_label,
             chapter_topic=chapter_topic,
             language=language,
-            narration_mode=narration_mode
+            narration_mode=narration_mode,
+            selected_avatar=selected_avatar
         )
 
         if groq_result and groq_result.get("scenes"):
@@ -137,7 +139,8 @@ class ScriptAgent:
             scenes = self._enforce_scene_pacing(
                 scenes=groq_result["scenes"],
                 min_scenes=min_scenes,
-                target_duration=target_duration
+                target_duration=target_duration,
+                narration_mode=narration_mode
             )
             total_est = 0
             for s in scenes:
@@ -205,7 +208,8 @@ class ScriptAgent:
         self,
         scenes: List[Dict[str, Any]],
         min_scenes: int,
-        target_duration: int
+        target_duration: int,
+        narration_mode: str = "presenter_plus_visuals"
     ) -> List[Dict[str, Any]]:
         """
         Guarantees that a video has at least min_scenes so visuals transition every 13-17 seconds.
@@ -232,10 +236,25 @@ class ScriptAgent:
         print(f"[ScriptAgent] Pacing check: LLM returned {len(scenes)} scenes for {target_duration}s. Expanding to {min_scenes} visual beats...")
         expanded = list(scenes)
 
+        n_mode = (narration_mode or "presenter_plus_visuals").strip().lower()
         iterations = 0
         while len(expanded) < min_scenes and iterations < 15:
             iterations += 1
-            longest_idx = max(range(len(expanded)), key=lambda i: len(expanded[i].get("narration", "").split()))
+            # In presenter_plus_visuals mode, keep Scene 0 (Intro) and Scene -1 (Outro) intact and expand middle scenes
+            if n_mode == "presenter_plus_visuals" and len(expanded) >= 3:
+                candidate_indices = list(range(1, len(expanded) - 1))
+            else:
+                candidate_indices = list(range(len(expanded)))
+
+            # Only consider scenes that have >= 2 sentences so we can cleanly split beats
+            splittable = [
+                i for i in candidate_indices
+                if len([sent for sent in re.split(r'(?<=[.!?])\s+', expanded[i].get("narration", "").strip()) if sent.strip()]) >= 2
+            ]
+            if not splittable:
+                break
+
+            longest_idx = max(splittable, key=lambda i: len(expanded[i].get("narration", "").split()))
             target_scene = expanded[longest_idx]
             narration = target_scene.get("narration", "").strip()
             sentences = [sent.strip() for sent in re.split(r'(?<=[.!?])\s+', narration) if sent.strip()]
@@ -252,16 +271,10 @@ class ScriptAgent:
                 angle_idx_1 = (len(expanded) * 2) % len(camera_angles)
                 angle_idx_2 = (len(expanded) * 2 + 1) % len(camera_angles)
 
-                # Keep presenter studio visuals ONLY on presenter intro/outro lines;
-                # if part2 narrates characters (e.g. mother/baby/story), switch visual to those characters!
-                vis_is_presenter = any(w in clean_vis.lower() for w in ["studio", "presenter", "host", "maya", "logo wall"])
-                p2_mentions_chars = any(w in part2_text.lower() for w in ["mother", "mom", "baby", "infant", "child", "boy", "girl", "bear", "fox", "crow"])
-
+                # Never duplicate clean_vis across s1 and s2: s1 depicts the first beat, s2 depicts part2_text's distinct beat
                 action1 = part1_text.strip().rstrip('.') if (len(clean_vis) < 15 or "core visual concept" in clean_vis.lower()) else clean_vis
-                if len(clean_vis) < 15 or "core visual concept" in clean_vis.lower() or (vis_is_presenter and p2_mentions_chars):
-                    action2 = part2_text.strip().rstrip('.')
-                else:
-                    action2 = clean_vis
+                p2_beat = part2_text.strip().rstrip('.')
+                action2 = f"{p2_beat}" if p2_beat else f"next story beat following {clean_vis}"
 
                 s1 = dict(target_scene)
                 s1["title"] = f"{base_title} (Part 1)"
@@ -274,6 +287,7 @@ class ScriptAgent:
                 s2["narration"] = part2_text
                 s2["subtitle"] = sentences[mid][:130] if mid < len(sentences) else part2_text[:130]
                 s2["visual_action"] = f"{action2}, {camera_angles[angle_idx_2]}"
+                s2["concept_summary"] = p2_beat[:120]
 
                 expanded = expanded[:longest_idx] + [s1, s2] + expanded[longest_idx + 1:]
             else:
@@ -294,7 +308,8 @@ class ScriptAgent:
         target_audience: str = "Middle School (Grade 6-8)",
         chapter_topic: Optional[str] = None,
         language: str = "en",
-        narration_mode: str = "presenter_plus_visuals"
+        narration_mode: str = "presenter_plus_visuals",
+        selected_avatar: Optional[Dict[str, Any]] = None
     ) -> Optional[Dict[str, Any]]:
         """
         Calls Groq API to screenwrite an educational video storyboard specifically calibrated
@@ -339,37 +354,32 @@ class ScriptAgent:
         else:
             language_rule = ""
         n_mode = (narration_mode or "presenter_plus_visuals").strip().lower()
-        has_presenter_topic = (
-            n_mode == "presenter_plus_visuals"
-            or bool(re.search(r'\b(maya|presenter|host|rbiq|mother|mom|baby|infant|toddler|parent)\b', text, re.IGNORECASE))
-        )
-        presenter_voice_rule = (
-            '- ON-SCREEN PRESENTER / NARRATOR MODE:\n'
-            '  * Scene 1 (Intro) MUST feature an on-screen Narrator/Presenter speaking warmly directly to the viewer ("Hello friends, today I want to share a wonderful story with you...") to introduce the topic/story.\n'
-            '  * The Final Scene (Outro) MUST bring the on-screen Narrator/Presenter back to wrap up the moral/lesson.\n'
-            '  * All middle scenes MUST use "Narrator: ..." voiceover and "[CharacterName]: ..." dialogue over the story visuals.\n'
-            if n_mode == "presenter_plus_visuals"
-            else (
-                '- When an educator/host (such as Maya) is specified, she speaks in FIRST-PERSON ("I", "we", "you").\n'
-                if has_presenter_topic else ''
-            )
-        )
+        presenter_name = (selected_avatar or {}).get("name") or "Maya"
+        presenter_gender = (selected_avatar or {}).get("gender") or "female"
+        presenter_role = (selected_avatar or {}).get("role") or "Studio Educator"
+
         if n_mode == "presenter_plus_visuals":
-            presenter_visual_rule = (
-                "  * STRICT SCENE SEPARATION — ON-SCREEN PRESENTER vs. STORY VISUALS (MANDATORY):\n"
-                "    - Scene 1 (Intro) and the Final Scene (Outro) MUST show ONLY the on-screen Narrator/Presenter alone in a warm, cozy storytelling studio or library setting — NEVER put story characters/animals in Scene 1 or Outro!\n"
-                "    - ALL middle scenes MUST show ONLY the story/concept characters and setting in action — NEVER put the presenter/host on screen in any middle scene!\n"
-                "    - Define the Presenter in `character_profiles` with a fixed outfit and appearance so Scene 1 and Outro look like the exact same person."
+            presenter_voice_rule = (
+                f'- ON-SCREEN PRESENTER / NARRATOR MODE ({presenter_name}, {presenter_gender}, {presenter_role}):\n'
+                f'  * Scene 1 (Intro) MUST feature {presenter_name} ({presenter_gender} presenter) speaking warmly directly to the viewer ("Hello friends, I am {presenter_name}, and today...") to introduce the topic/story.\n'
+                f'  * The Final Scene (Outro) MUST bring {presenter_name} back on screen to wrap up the moral/lesson.\n'
+                '  * All middle scenes MUST use "Narrator: ..." voiceover and "[CharacterName]: ..." dialogue over the story visuals.\n'
             )
-        elif has_presenter_topic:
             presenter_visual_rule = (
-                "  * STRICT SCENE SEPARATION — PRESENTER vs. CHARACTERS:\n"
-                "    - A Presenter/Host (e.g. Maya) MUST ALWAYS be in her own SEPARATE scene with ONLY the presenter in the studio.\n"
-                "    - Demo/character scenes MUST show ONLY those characters doing the exact activity. NEVER mix presenter + story characters in one frame.\n"
-                "  * FOR PARENT & BABY / RBIQ: Both mother AND baby must appear together in every demonstration scene. Required learning props must be described in visual_action."
+                f"  * STRICT SCENE SEPARATION — ON-SCREEN PRESENTER ({presenter_name}) vs. STORY VISUALS (MANDATORY):\n"
+                f"    - Scene 1 (Intro) and the Final Scene (Outro) MUST show ONLY {presenter_name} ({presenter_gender} {presenter_role}) alone in a warm 3D Pixar RBIQ studio setting — NEVER put story characters/animals in Scene 1 or Outro!\n"
+                "    - ALL middle scenes MUST show ONLY the story/concept characters and setting in action — NEVER put the presenter/host on screen in any middle scene!\n"
+                f"    - Define {presenter_name} in `character_profiles` matching a {presenter_gender} 3D Pixar presenter with a fixed outfit and appearance so Scene 1 and Outro look like the exact same person."
             )
         else:
-            presenter_visual_rule = "  * STRICT CAST RULE (PURE VOICEOVER): Portray ONLY the actual characters/animals/subjects requested in the user's story or topic. NEVER invent or show any studio host, presenter, or narrator person on screen."
+            presenter_voice_rule = (
+                '- PURE STORY VOICEOVER MODE:\n'
+                '  * All scenes MUST use off-screen voiceover ("Narrator: ..." and "[CharacterName]: ..." dialogue) over the visual scenes. NEVER write an on-screen studio host/presenter intro or outro.\n'
+            )
+            presenter_visual_rule = (
+                "  * STRICT CAST RULE (PURE VOICEOVER): Portray ONLY the actual characters/animals/subjects requested in the user's story or topic. "
+                "NEVER invent or show any studio host, presenter, or narrator person on screen in ANY scene."
+            )
 
         prompt = f"""You are a master story director, curriculum screenwriter, and emotional cinematographer creating a richly detailed scene-by-scene storyboard for an AI video.
 
@@ -438,6 +448,7 @@ VISUAL RULES — CRITICAL FOR AI IMAGE QUALITY:
     - Define `primary_setting` with the fixed main location that NEVER changes arbitrarily between scenes.
     - In EVERY `visual_action`, write a vivid, cinematic, story-driven description starting with the dramatic ACTION and EMOTION first: (1) camera framing + dramatic action & pose, (2) clear facial emotion, (3) character's exact appearance/outfit from `character_profiles`, (4) exact setting/lighting. Make sure a viewer can tell the exact story beat just by looking at the image!
   * DUAL-EMOTION SPLIT SCENE RULE: One emotion = one scene. NEVER show character transitioning emotions within a single scene's visual_action.
+  * NO DUPLICATE SCENES OR PROMPTS: Every single scene MUST have a unique title, unique visual_action depicting a distinct story beat/action, and specific facial_motion emotion. NEVER copy or repeat visual_action across multiple scenes.
   * CHARACTER CAST INTEGRITY: Every key character introduced must appear in its own dedicated opening scene.
   * NO ANIMAL CHIMERAS — STRICT ONE-SPECIES-PER-SCENE RULE (MANDATORY):
     - AI image models (FLUX) ALWAYS merge two different animal species into mutant hybrids (like a monkey-headed crocodile or 2-headed animal) if both animals appear in the same `visual_action`!

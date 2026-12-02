@@ -57,24 +57,64 @@ class DesignAgent:
         custom_environment: Optional[str] = None,
         custom_design_prompt: Optional[str] = None,
         character_profiles: Optional[Dict[str, str]] = None,
-        primary_setting: Optional[str] = None
+        primary_setting: Optional[str] = None,
+        narration_mode: str = "presenter_plus_visuals",
+        selected_avatar: Optional[Dict[str, Any]] = None
     ) -> List[Dict[str, Any]]:
         """
         Takes raw scenes from ScriptAgent and crafts contextually accurate visual prompts,
         motion prompts, and camera movements conforming to the script's actual topic.
-        Enforces character appearance, clothing/dress, and setting consistency across all scenes.
+        Enforces character appearance, clothing/dress, setting consistency, unique per-scene prompts,
+        rich facial emotions, and narration-mode separation across all scenes.
         Default style is 3D Pixar Animation.
         """
         style = self.STYLE_PRESETS.get(style_id, self.STYLE_PRESETS["pixar_3d"])
         auto_motions = ["zoom_in", "pan_right", "zoom_out", "pan_left"]
+        framing_variants = [
+            "wide establishing shot",
+            "medium-wide three-quarter shot",
+            "eye-level cinematic shot",
+            "dynamic side-angle medium shot"
+        ]
         profiles = character_profiles or {}
         base_setting = (primary_setting or "").strip()
+        n_mode = (narration_mode or "presenter_plus_visuals").strip().lower()
+        total_scenes = len(scenes)
+        seen_activity_blocks = set()
 
         designed_scenes = []
         for idx, s in enumerate(scenes):
             s_num = s.get("scene_number", idx + 1)
             narration = s.get("narration", "")
             concept = s.get("concept_summary", narration[:120])
+            is_presenter_slot = (
+                n_mode == "presenter_plus_visuals"
+                and total_scenes >= 2
+                and (idx == 0 or idx == total_scenes - 1)
+            )
+
+            # In On-Screen Narrator + Visuals mode, Intro & Outro use the selected presenter avatar
+            if is_presenter_slot and selected_avatar:
+                p_name = selected_avatar.get("name", "Presenter")
+                p_gender = selected_avatar.get("gender", "female")
+                p_role = selected_avatar.get("role", "Studio Educator")
+                beat_label = "welcoming viewers and introducing the story" if idx == 0 else "wrapping up the lesson and smiling warmly at viewers"
+                activity_block = (
+                    f"Medium-wide shot of {p_name}, a friendly {p_gender} {p_role} standing and presenting warmly in a bright 3D Pixar RBIQ studio "
+                    f"with the RBIQ (Right Brain Intelligence Quotient) logo visible on the wall behind, {beat_label}"
+                )
+                facial_motion = (
+                    "warm welcoming smile, expressive animated eyebrows, gentle hand gestures while speaking directly to the camera"
+                    if idx == 0
+                    else "proud encouraging smile, gentle nod, warm closing hand gesture facing the camera"
+                )
+                blocks = [activity_block, ", ".join([style["aesthetic"], style["render_suffix"]])]
+                s["image_prompt"] = "\n\n".join(blocks)
+                s["motion_prompt"] = facial_motion
+                s["motion_style"] = "none"
+                s["design_style"] = style_id
+                designed_scenes.append(s)
+                continue
 
             # Dynamically infer character, setting, action, and motion from scene context
             char, setting, visual_action, facial_motion = self._infer_scene_elements(
@@ -172,6 +212,23 @@ class DesignAgent:
 
             # Block 2: Main Activity / Scene Action & Emotion
             activity_block = action_clarified.strip()
+            if n_mode == "story_voiceover":
+                activity_block = re.sub(
+                    r'\b(the\s+)?(studio\s+)?(presenter|host|narrator)\s+(maya|arjun|priya|vikram)?\b',
+                    '',
+                    activity_block,
+                    flags=re.IGNORECASE
+                ).strip().strip(', ')
+
+            # Zero-Duplicate-Prompt Guarantee: enrich with unique narration beat + framing if seen before
+            norm_key = re.sub(r'\s+', ' ', activity_block.lower()).strip()
+            if norm_key in seen_activity_blocks:
+                clean_nar = re.sub(r'^\s*[A-Za-z][A-Za-z0-9 _\.-]{0,25}:\s*', '', narration).strip()
+                first_clause = re.split(r'[.!?;]', clean_nar)[0].strip()[:110]
+                framing = framing_variants[idx % len(framing_variants)]
+                activity_block = f"{framing} depicting {first_clause}, {activity_block}" if first_clause else f"{framing}, {activity_block}"
+                norm_key = re.sub(r'\s+', ' ', activity_block.lower()).strip()
+            seen_activity_blocks.add(norm_key)
 
             # Block 3: Screen Ratio, Art Style & Render Settings
             screen_parts = [style["aesthetic"]]
@@ -179,8 +236,10 @@ class DesignAgent:
                 screen_parts.append(custom_design_prompt.strip())
             screen_parts.append(style["render_suffix"])
 
-            if groq_motion and len(groq_motion.strip()) > 3 and "N/A" not in groq_motion:
+            if groq_motion and len(groq_motion.strip()) >= 12 and "N/A" not in groq_motion:
                 facial_motion = groq_motion.strip()
+            else:
+                facial_motion = self._infer_emotion_motion(narration, activity_block)
 
             blocks = []
             if appearance_parts:
@@ -198,6 +257,23 @@ class DesignAgent:
             designed_scenes.append(s)
 
         return designed_scenes
+
+    def _infer_emotion_motion(self, narration: str, action_text: str) -> str:
+        """Infers vivid physical facial emotion & expression when LLM facial_motion is missing or too brief."""
+        txt = f"{narration} {action_text}".lower()
+        if any(w in txt for w in ["angry", "furious", "shout", "rage", "scold", "yell"]):
+            return "furious expression — brows furrowed into a sharp V, lips pressed tight, jaw clenched, leaning forward"
+        if any(w in txt for w in ["shock", "surpris", "amazed", "gasp", "dropped", "astonish"]):
+            return "wide-eyed shock — eyebrows raised high, eyes wide open, mouth dropped open in sudden astonishment"
+        if any(w in txt for w in ["scared", "afraid", "fear", "panic", "fright", "trembl"]):
+            return "anxious fear — eyes darting nervously, mouth slightly tense, shoulders hunched defensively"
+        if any(w in txt for w in ["sad", "cry", "tears", "sorry", "disappoint", "lonely", "upset"]):
+            return "gentle sorrow — downcast eyes, quivering lower lip, head tilted slightly downward with drooping shoulders"
+        if any(w in txt for w in ["confus", "wonder", "puzzle", "scratch", "curious", "question"]):
+            return "curious puzzlement — head tilted slightly, one eyebrow raised higher than the other, thoughtful expression"
+        if any(w in txt for w in ["happy", "joy", "laugh", "celebrat", "delight", "cheer", "smile", "clever", "proud"]):
+            return "bright joyful expression — beaming warm smile, eyes crinkled happily at the corners, lively animated posture"
+        return "engaged expressive look — bright attentive eyes, natural mouth movement, subtle head nod matching the scene beat"
 
     def _disambiguate_and_clarify_visual(self, visual_prompt: str, narration: str = "") -> str:
         """

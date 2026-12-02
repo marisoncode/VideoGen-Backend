@@ -138,28 +138,33 @@ def get_voices():
     """Returns catalog of educator voices from VoiceAgent."""
     return voice_agent.get_available_voices()
 
-# Pre-installed Presenter Avatars
-@app.get("/api/v1/studio/avatars")
-def get_preset_avatars():
-    """Returns bundled presenter avatars ready for 1-click selection."""
-    catalog = [
-        {"id": "maya", "name": "Maya", "role": "Warm Studio Educator", "filename": "avatar_maya.jpg"},
-        {"id": "arjun", "name": "Prof. Arjun", "role": "Library Professor", "filename": "avatar_arjun.jpg"},
-        {"id": "priya", "name": "Priya", "role": "Animated Storyteller", "filename": "avatar_priya.jpg"},
-        {"id": "vikram", "name": "Vikram", "role": "Animated Studio Host", "filename": "avatar_vikram.jpg"},
-    ]
+PRESET_AVATARS_CATALOG = [
+    {"id": "maya", "name": "Maya", "role": "Warm Studio Educator", "gender": "female", "filename": "avatar_maya.jpg"},
+    {"id": "arjun", "name": "Prof. Arjun", "role": "Library Professor", "gender": "male", "filename": "avatar_arjun.jpg"},
+    {"id": "priya", "name": "Priya", "role": "Animated Storyteller", "gender": "female", "filename": "avatar_priya.jpg"},
+    {"id": "vikram", "name": "Vikram", "role": "Animated Studio Host", "gender": "male", "filename": "avatar_vikram.jpg"},
+]
+
+def _resolve_preset_avatars():
     items = []
-    for c in catalog:
+    for c in PRESET_AVATARS_CATALOG:
         fpath = os.path.join(AVATARS_DIR, c["filename"])
         if os.path.exists(fpath):
             items.append({
                 "id": c["id"],
                 "name": c["name"],
                 "role": c["role"],
+                "gender": c["gender"],
                 "preview_url": f"/static/avatars/{c['filename']}",
                 "local_path": fpath,
             })
     return items
+
+# Pre-installed Presenter Avatars
+@app.get("/api/v1/studio/avatars")
+def get_preset_avatars():
+    """Returns bundled presenter avatars ready for 1-click selection."""
+    return _resolve_preset_avatars()
 
 # Reference Audio File Upload & In-Browser Audio Retrieval
 @app.post("/api/v1/studio/upload-reference-audio")
@@ -501,6 +506,7 @@ async def create_storyboard(
     generate_images: bool = Form(False),
     language: Optional[str] = Form("en"),
     narration_mode: Optional[str] = Form("presenter_plus_visuals"),
+    avatar_id: Optional[str] = Form(None),
     file: Optional[UploadFile] = File(None)
 ):
     """
@@ -514,6 +520,14 @@ async def create_storyboard(
     if input_mode == "document" and file:
         file_bytes = await file.read()
         filename = file.filename
+
+    n_mode_clean = (narration_mode or "presenter_plus_visuals").strip().lower()
+    selected_avatar = None
+    if n_mode_clean == "presenter_plus_visuals":
+        available_avatars = _resolve_preset_avatars()
+        if available_avatars:
+            aid = (avatar_id or "").strip().lower()
+            selected_avatar = next((a for a in available_avatars if a["id"] == aid), available_avatars[0])
 
     try:
         project_config = director_agent.create_autonomous_storyboard(
@@ -534,7 +548,8 @@ async def create_storyboard(
             target_duration=target_duration,
             generate_images=generate_images,
             language=(language or "en").strip().lower(),
-            narration_mode=(narration_mode or "presenter_plus_visuals").strip().lower()
+            narration_mode=n_mode_clean,
+            selected_avatar=selected_avatar
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
