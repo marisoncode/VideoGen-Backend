@@ -43,7 +43,7 @@ class DirectorAgent:
         target_duration: int = 120,
         generate_images: bool = False,
         language: str = "en",
-        narration_mode: str = "story_voiceover"
+        narration_mode: str = "presenter_plus_visuals"
     ) -> Dict[str, Any]:
         """
         Stage 1: Autonomous creation flow up to the interactive approval board.

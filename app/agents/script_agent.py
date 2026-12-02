@@ -65,7 +65,7 @@ class ScriptAgent:
         target_audience: Optional[str] = None,
         target_duration: int = 120,
         language: str = "en",
-        narration_mode: str = "story_voiceover"
+        narration_mode: str = "presenter_plus_visuals"
     ) -> Dict[str, Any]:
         """
         Processes any raw input source into a list of structured scenes with titles, narrations,
@@ -294,7 +294,7 @@ class ScriptAgent:
         target_audience: str = "Middle School (Grade 6-8)",
         chapter_topic: Optional[str] = None,
         language: str = "en",
-        narration_mode: str = "story_voiceover"
+        narration_mode: str = "presenter_plus_visuals"
     ) -> Optional[Dict[str, Any]]:
         """
         Calls Groq API to screenwrite an educational video storyboard specifically calibrated
@@ -338,7 +338,7 @@ class ScriptAgent:
             )
         else:
             language_rule = ""
-        n_mode = (narration_mode or "story_voiceover").strip().lower()
+        n_mode = (narration_mode or "presenter_plus_visuals").strip().lower()
         has_presenter_topic = (
             n_mode == "presenter_plus_visuals"
             or bool(re.search(r'\b(maya|presenter|host|rbiq|mother|mom|baby|infant|toddler|parent)\b', text, re.IGNORECASE))
