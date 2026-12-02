@@ -53,6 +53,9 @@ class ImageAgent:
             err_summary = "; ".join(errors) if errors else "Image generation unfulfilled."
             raise ValueError(f"Scene {scene_idx} image generation failed: {err_summary}")
 
+        # Ensure every generated scene image is true 16:9 widescreen (fixes 1024x1024 Cloudflare FLUX fallback)
+        img_bytes = self._ensure_16_9_image(img_bytes)
+
         # Save image to uploads directory
         filename = f"ai_scene_{scene_idx}_{timestamp}.jpg"
         save_path = os.path.join(self.uploads_dir, filename)
@@ -67,6 +70,44 @@ class ImageAgent:
             "preview_url": f"/static/uploads/{filename}",
             "provider": used_provider
         }
+
+    def _ensure_16_9_image(self, img_bytes: bytes) -> bytes:
+        """
+        Normalizes any non-16:9 image (e.g. 1024x1024 from Cloudflare FLUX fallback)
+        to true 16:9 widescreen (1280x720) using an upper-center crop so heads/faces stay framed.
+        """
+        try:
+            from io import BytesIO
+            from PIL import Image
+
+            with Image.open(BytesIO(img_bytes)) as im:
+                im = im.convert("RGB")
+                w, h = im.size
+                target_ratio = 16.0 / 9.0
+                cur_ratio = w / float(h) if h else target_ratio
+
+                if abs(cur_ratio - target_ratio) <= 0.05 and w >= 1024:
+                    return img_bytes
+
+                if cur_ratio < target_ratio:
+                    target_h = max(1, int(round(w / target_ratio)))
+                    # Bias crop slightly toward upper portion (28% from top) to preserve heads/faces
+                    top = max(0, int((h - target_h) * 0.28))
+                    if top + target_h > h:
+                        top = max(0, h - target_h)
+                    cropped = im.crop((0, top, w, top + target_h))
+                else:
+                    target_w = max(1, int(round(h * target_ratio)))
+                    left = max(0, (w - target_w) // 2)
+                    cropped = im.crop((left, 0, left + target_w, h))
+
+                resized = cropped.resize((1280, 720), Image.Resampling.LANCZOS)
+                out = BytesIO()
+                resized.save(out, format="JPEG", quality=92)
+                return out.getvalue()
+        except Exception as e:
+            self._log(f"16:9 normalization skipped: {e}")
+            return img_bytes
 
     def _sanitize_prompt_for_safety(self, prompt: str) -> str:
         """
