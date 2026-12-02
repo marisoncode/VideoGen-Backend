@@ -39,12 +39,15 @@ app.add_middleware(
 
 PROJECT_INPUT_JSON = os.path.join(settings.STORAGE_DIR, "project_input.json")
 MUSIC_DIR = os.path.join(settings.STORAGE_DIR, "music")
+AVATARS_DIR = os.path.join(settings.BASE_DIR, "app", "assets", "avatars")
 os.makedirs(MUSIC_DIR, exist_ok=True)
+os.makedirs(AVATARS_DIR, exist_ok=True)
 
 # Static mounts
 app.mount("/static/outputs", StaticFiles(directory=settings.OUTPUTS_DIR), name="outputs")
 app.mount("/static/uploads", StaticFiles(directory=settings.UPLOADS_DIR), name="uploads")
 app.mount("/static/music", StaticFiles(directory=MUSIC_DIR), name="music")
+app.mount("/static/avatars", StaticFiles(directory=AVATARS_DIR), name="avatars")
 
 @app.on_event("startup")
 def cleanup_obsolete_files():
@@ -134,6 +137,29 @@ def read_root():
 def get_voices():
     """Returns catalog of educator voices from VoiceAgent."""
     return voice_agent.get_available_voices()
+
+# Pre-installed Presenter Avatars
+@app.get("/api/v1/studio/avatars")
+def get_preset_avatars():
+    """Returns bundled presenter avatars ready for 1-click selection."""
+    catalog = [
+        {"id": "maya", "name": "Maya", "role": "Warm Studio Educator", "filename": "avatar_maya.jpg"},
+        {"id": "arjun", "name": "Prof. Arjun", "role": "Library Professor", "filename": "avatar_arjun.jpg"},
+        {"id": "priya", "name": "Priya", "role": "Animated Storyteller", "filename": "avatar_priya.jpg"},
+        {"id": "vikram", "name": "Vikram", "role": "Animated Studio Host", "filename": "avatar_vikram.jpg"},
+    ]
+    items = []
+    for c in catalog:
+        fpath = os.path.join(AVATARS_DIR, c["filename"])
+        if os.path.exists(fpath):
+            items.append({
+                "id": c["id"],
+                "name": c["name"],
+                "role": c["role"],
+                "preview_url": f"/static/avatars/{c['filename']}",
+                "local_path": fpath,
+            })
+    return items
 
 # Reference Audio File Upload & In-Browser Audio Retrieval
 @app.post("/api/v1/studio/upload-reference-audio")

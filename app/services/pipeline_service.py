@@ -122,11 +122,15 @@ class PipelineService:
                     else:
                         clean_name = os.path.basename(cand.replace("\\", "/"))
                         candidate = os.path.join(settings.UPLOADS_DIR, clean_name)
+                        avatar_candidate = os.path.join(settings.BASE_DIR, "app", "assets", "avatars", clean_name)
                         if os.path.isabs(cand) and os.path.exists(cand):
                             resolved_img = cand
                             break
                         elif os.path.exists(candidate):
                             resolved_img = candidate
+                            break
+                        elif os.path.exists(avatar_candidate):
+                            resolved_img = avatar_candidate
                             break
                         elif os.path.exists(cand):
                             resolved_img = cand
