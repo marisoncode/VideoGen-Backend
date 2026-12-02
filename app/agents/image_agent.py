@@ -53,10 +53,7 @@ class ImageAgent:
             err_summary = "; ".join(errors) if errors else "Image generation unfulfilled."
             raise ValueError(f"Scene {scene_idx} image generation failed: {err_summary}")
 
-        # Ensure every generated scene image is true 16:9 widescreen (fixes 1024x1024 Cloudflare FLUX fallback)
-        img_bytes = self._ensure_16_9_image(img_bytes)
-
-        # Save image to uploads directory
+        # Save full uncropped image to uploads directory
         filename = f"ai_scene_{scene_idx}_{timestamp}.jpg"
         save_path = os.path.join(self.uploads_dir, filename)
 
