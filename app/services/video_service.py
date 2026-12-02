@@ -241,11 +241,7 @@ class VideoService:
 
         if has_motion:
             filter_complex = (
-                f"[0:v]split=2[bg][fg];"
-                f"[bg]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},boxblur=25:5,eq=brightness=-0.08,setsar=1[bg_blur];"
-                f"[fg]scale={width}:{height}:force_original_aspect_ratio=decrease,setsar=1[fg_full];"
-                f"[bg_blur][fg_full]overlay=(W-w)/2:(H-h)/2,"
-                f"scale=2560:1440,setsar=1,"
+                f"[0:v]scale=2560:1440,setsar=1,"
                 f"zoompan=z='{z_expr}':x='{x_expr}':y='{y_expr}':d={d_frames}:s={width}x{height}:fps={fps}"
                 f"{sub_filter}"
                 f"{drawtext_filter}[v]"
@@ -263,12 +259,9 @@ class VideoService:
                 output_clip_path
             ]
         else:
-            # Show the FULL uncropped image centered on a soft blurred ambient fill (zero cropping, zero black bars)
+            # Fill full 1920x1080 widescreen width without cropping and without sidebars
             filter_complex = (
-                f"[0:v]split=2[bg][fg];"
-                f"[bg]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},boxblur=25:5,eq=brightness=-0.08,setsar=1[bg_blur];"
-                f"[fg]scale={width}:{height}:force_original_aspect_ratio=decrease,setsar=1[fg_full];"
-                f"[bg_blur][fg_full]overlay=(W-w)/2:(H-h)/2,setsar=1"
+                f"[0:v]scale={width}:{height},setsar=1"
                 f"{sub_filter}"
                 f"{drawtext_filter}[v]"
             )
