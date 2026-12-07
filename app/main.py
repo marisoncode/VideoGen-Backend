@@ -3,7 +3,7 @@ import json
 import re
 import time
 import subprocess
-from fastapi import FastAPI, BackgroundTasks, HTTPException, UploadFile, File, Form # type: ignore
+from fastapi import FastAPI, BackgroundTasks, HTTPException, UploadFile, File, Form, Depends # type: ignore
 from fastapi.middleware.cors import CORSMiddleware # type: ignore
 from fastapi.staticfiles import StaticFiles # type: ignore
 from fastapi.responses import FileResponse # type: ignore
@@ -13,6 +13,7 @@ from typing import Optional, Dict, Any, List
 from app.core.config import settings
 from app.services.pipeline_service import pipeline_service
 from app.services.replicate_service import replicate_service
+from app.services.auth_db_service import auth_db_service, get_current_user, require_admin
 from app.agents import (
     script_agent,
     design_agent,
@@ -29,9 +30,12 @@ app = FastAPI(
     version="2.1.0"
 )
 
+_cors_raw = os.getenv("CORS_ALLOWED_ORIGINS", "*").strip()
+_cors_origins = ["*"] if _cors_raw == "*" else [o.strip() for o in _cors_raw.split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -243,13 +247,120 @@ def get_music_tracks():
     """Returns available royalty-free background music tracks from MusicAgent."""
     return music_agent.get_tracks()
 
+class EmailCodePayload(BaseModel):
+    email: str
+
+class RegisterPayload(BaseModel):
+    email: str
+    name: str
+    password: str
+    code: str
+
+class LoginPayload(BaseModel):
+    email: str
+    password: str
+
+class ResetPasswordPayload(BaseModel):
+    email: str
+    code: str
+    new_password: str
+
+@app.post("/api/v1/auth/send-register-code")
+def send_register_code(payload: EmailCodePayload):
+    """Sends a 6-digit email verification code before creating a new account."""
+    from app.services.email_service import send_otp_email
+    if auth_db_service.get_user_by_email(payload.email):
+        raise HTTPException(status_code=400, detail="An account with this email already exists.")
+    try:
+        code = auth_db_service.create_verification_code(payload.email, "register")
+        send_otp_email(payload.email.strip().lower(), code, purpose="register")
+        return {"status": "sent", "message": "Verification code sent to your email."}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Could not send verification email: {e}")
+
+@app.post("/api/v1/auth/register")
+def register_user(payload: RegisterPayload):
+    """Verifies the 6-digit email OTP code, creates the account (first user becomes admin), and returns JWT."""
+    if not auth_db_service.verify_code(payload.email, "register", payload.code):
+        raise HTTPException(status_code=400, detail="Invalid or expired verification code.")
+    try:
+        user = auth_db_service.register_user(payload.email, payload.name, payload.password)
+        token = auth_db_service.create_access_token(user)
+        return {"access_token": token, "token_type": "bearer", "user": user}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+@app.post("/api/v1/auth/forgot-password")
+def forgot_password(payload: EmailCodePayload):
+    """Sends a 6-digit password reset verification code to the user's email."""
+    from app.services.email_service import send_otp_email
+    user = auth_db_service.get_user_by_email(payload.email)
+    if not user:
+        raise HTTPException(status_code=404, detail="No account found with that email address.")
+    try:
+        code = auth_db_service.create_verification_code(payload.email, "reset_password")
+        send_otp_email(payload.email.strip().lower(), code, purpose="reset_password")
+        return {"status": "sent", "message": "Password reset code sent to your email."}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Could not send reset email: {e}")
+
+@app.post("/api/v1/auth/reset-password")
+def reset_password(payload: ResetPasswordPayload):
+    """Verifies the 6-digit reset OTP code and updates the user's password."""
+    if not auth_db_service.verify_code(payload.email, "reset_password", payload.code):
+        raise HTTPException(status_code=400, detail="Invalid or expired reset code.")
+    try:
+        if not auth_db_service.reset_password(payload.email, payload.new_password):
+            raise HTTPException(status_code=404, detail="Account not found.")
+        return {"status": "reset", "message": "Password updated successfully. You can now sign in."}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+@app.post("/api/v1/auth/login")
+def login_user(payload: LoginPayload):
+    """Authenticates a user and returns a JWT access token."""
+    user = auth_db_service.authenticate_user(payload.email, payload.password)
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+    token = auth_db_service.create_access_token(user)
+    return {"access_token": token, "token_type": "bearer", "user": user}
+
+@app.get("/api/v1/auth/me")
+def get_me(user: Dict[str, Any] = Depends(get_current_user)):
+    """Returns the currently authenticated user profile."""
+    return {"user": user}
+
+@app.get("/api/v1/projects")
+def list_user_projects(user: Dict[str, Any] = Depends(get_current_user)):
+    """Lists all storyboard projects belonging to the signed-in user."""
+    return {"projects": auth_db_service.list_projects(user["id"])}
+
+@app.get("/api/v1/projects/{project_id}")
+def get_user_project(project_id: str, user: Dict[str, Any] = Depends(get_current_user)):
+    """Loads a specific storyboard project owned by the signed-in user."""
+    proj = auth_db_service.get_project(user["id"], project_id)
+    if not proj:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return proj
+
+@app.delete("/api/v1/projects/{project_id}")
+def delete_user_project(project_id: str, user: Dict[str, Any] = Depends(get_current_user)):
+    """Deletes a storyboard project owned by the signed-in user."""
+    if not auth_db_service.delete_project(user["id"], project_id):
+        raise HTTPException(status_code=404, detail="Project not found")
+    return {"status": "deleted", "project_id": project_id}
+
 # Groq AI Status (High-Speed LLM Storyboard Screenwriter)
 @app.get("/api/v1/groq/status")
-def get_groq_status():
+def get_groq_status(user: Dict[str, Any] = Depends(get_current_user)):
     """Returns Groq LLM status for scriptwriting."""
     token = os.getenv("GROQ_API_KEY", "").strip() or getattr(settings, "GROQ_API_KEY", "").strip()
     is_conf = bool(token and token.startswith("gsk_"))
-    masked = (token[:6] + "..." + token[-4:]) if len(token) > 10 else ("Configured" if is_conf else "")
+    masked = ((token[:6] + "..." + token[-4:]) if len(token) > 10 else "Configured") if (is_conf and user.get("role") == "admin") else ("Configured" if is_conf else "")
     return {
         "configured": is_conf,
         "token_preview": masked,
@@ -257,7 +368,7 @@ def get_groq_status():
     }
 
 @app.post("/api/v1/groq/config")
-def update_groq_config(payload: GroqConfigPayload):
+def update_groq_config(payload: GroqConfigPayload, admin: Dict[str, Any] = Depends(require_admin)):
     """Saves Groq API key into environment and .env file."""
     env_file = os.path.join(settings.BASE_DIR, ".env")
     env_content = ""
@@ -322,7 +433,7 @@ def get_cloudflare_status():
     }
 
 @app.post("/api/v1/cloudflare/config")
-def update_cloudflare_config(payload: CloudflareConfigPayload):
+def update_cloudflare_config(payload: CloudflareConfigPayload, admin: Dict[str, Any] = Depends(require_admin)):
     """Saves Cloudflare Workers AI credentials (supports slots 1, 2, 3, or manual user key)."""
     account_id = payload.account_id.strip()
     api_token = payload.api_token.strip()
@@ -396,7 +507,7 @@ def get_video_providers_status():
     return {"configured": any_conf, "providers": providers}
 
 @app.post("/api/v1/video-providers/config")
-def update_video_provider_config(payload: VideoProviderConfigPayload):
+def update_video_provider_config(payload: VideoProviderConfigPayload, admin: Dict[str, Any] = Depends(require_admin)):
     """Saves an API key for WaveSpeed, Kie.ai, SiliconFlow, deAPI, LTX API, or Replicate."""
     from app.services.video_providers_service import video_providers_service
     prov = payload.provider.strip().lower()
@@ -460,7 +571,7 @@ def get_replicate_status():
     }
 
 @app.post("/api/v1/replicate/config")
-def update_replicate_config(payload: ReplicateConfigPayload):
+def update_replicate_config(payload: ReplicateConfigPayload, admin: Dict[str, Any] = Depends(require_admin)):
     """Saves Replicate API token into environment and .env file."""
     env_file = os.path.join(settings.BASE_DIR, ".env")
     env_content = ""
@@ -512,7 +623,8 @@ async def create_storyboard(
     custom_avatar_preview_url: Optional[str] = Form(None),
     custom_avatar_local_path: Optional[str] = Form(None),
     custom_avatar_name: Optional[str] = Form(None),
-    file: Optional[UploadFile] = File(None)
+    file: Optional[UploadFile] = File(None),
+    user: Dict[str, Any] = Depends(get_current_user)
 ):
     """
     Autonomous Multi-Agent Creation:
@@ -571,13 +683,14 @@ async def create_storyboard(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Storyboard generation failed: {e}")
 
+    saved_project = auth_db_service.save_project(user["id"], project_config)
     return {
         "status": "success",
-        **project_config
+        **saved_project
     }
 
 @app.post("/api/v1/studio/translate-storyboard")
-def translate_storyboard_endpoint(payload: TranslateStoryboardPayload):
+def translate_storyboard_endpoint(payload: TranslateStoryboardPayload, user: Dict[str, Any] = Depends(get_current_user)):
     """Translates an existing storyboard's narration/subtitles/titles while keeping all images untouched."""
     try:
         res = script_agent.translate_storyboard(
@@ -599,7 +712,7 @@ def translate_storyboard_endpoint(payload: TranslateStoryboardPayload):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/v1/studio/split-scene")
-def split_scene_endpoint(payload: SplitScenePayload):
+def split_scene_endpoint(payload: SplitScenePayload, user: Dict[str, Any] = Depends(get_current_user)):
     """Splits/expands a single scene's narration into two continuous spoken beats for scene insertion."""
     try:
         res = script_agent.split_scene_narration(
@@ -614,7 +727,7 @@ def split_scene_endpoint(payload: SplitScenePayload):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/v1/studio/regenerate-image")
-def regenerate_scene_image_endpoint(payload: RegenerateImagePayload):
+def regenerate_scene_image_endpoint(payload: RegenerateImagePayload, user: Dict[str, Any] = Depends(get_current_user)):
     """Regenerates AI visual for a single scene via ImageAgent."""
     try:
         img_res = director_agent.regenerate_scene_visual(
@@ -650,36 +763,30 @@ def _ensure_scene_history(scene_dict: Dict[str, Any]) -> List[Dict[str, Any]]:
         }]
     return []
 
-# Storyboard Config Persistence
+# Storyboard Config Persistence (Scoped Per Authenticated User)
 @app.get("/api/v1/custom/config")
-def get_custom_config():
-    """Loads current storyboard project input."""
-    if os.path.exists(PROJECT_INPUT_JSON):
-        try:
-            with open(PROJECT_INPUT_JSON, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                if "scenes" not in data and "demonstration_scenes" in data:
-                    data["scenes"] = data["demonstration_scenes"]
-                if "background_music" not in data:
-                    data["background_music"] = "inspiring_educational"
-                if "design_style" not in data:
-                    data["design_style"] = "pixar_3d"
-                if "subtitle_font" not in data:
-                    data["subtitle_font"] = "Arial"
-                if "subtitle_style" not in data:
-                    data["subtitle_style"] = "clean_white"
+def get_custom_config(user: Dict[str, Any] = Depends(get_current_user)):
+    """Loads current user's latest storyboard project."""
+    data = auth_db_service.get_latest_project(user["id"])
+    if data:
+        if "scenes" not in data and "demonstration_scenes" in data:
+            data["scenes"] = data["demonstration_scenes"]
+        if "background_music" not in data:
+            data["background_music"] = "inspiring_educational"
+        if "design_style" not in data:
+            data["design_style"] = "pixar_3d"
+        if "subtitle_font" not in data:
+            data["subtitle_font"] = "Arial"
+        if "subtitle_style" not in data:
+            data["subtitle_style"] = "clean_white"
 
-                # Ensure image_history is strictly scoped to this storyboard project
-                for idx, s in enumerate(data.get("scenes", [])):
-                    # Defensive fallback: if image_path exists, ensure preview_url is always populated
-                    if not s.get("preview_url") and s.get("image_path") and os.path.exists(s.get("image_path")):
-                        bname = os.path.basename(s.get("image_path"))
-                        s["preview_url"] = f"/static/uploads/{bname}"
-                    s["image_history"] = _ensure_scene_history(s)
+        for idx, s in enumerate(data.get("scenes", [])):
+            if not s.get("preview_url") and s.get("image_path") and os.path.exists(s.get("image_path")):
+                bname = os.path.basename(s.get("image_path"))
+                s["preview_url"] = f"/static/uploads/{bname}"
+            s["image_history"] = _ensure_scene_history(s)
 
-                return data
-        except Exception:
-            pass
+        return data
 
     return {
         "title": "New Video Project",
@@ -692,23 +799,26 @@ def get_custom_config():
     }
 
 @app.post("/api/v1/custom/config")
-def save_custom_config(payload: CustomVideoPayload):
-    """Saves updated project input to storage."""
+def save_custom_config(payload: CustomVideoPayload, user: Dict[str, Any] = Depends(get_current_user)):
+    """Saves updated project input scoped to the signed-in user."""
     data = payload.model_dump()
+    saved = auth_db_service.save_project(user["id"], data, project_id=data.get("project_id"))
     os.makedirs(os.path.dirname(PROJECT_INPUT_JSON), exist_ok=True)
     with open(PROJECT_INPUT_JSON, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-    return {"status": "saved", "config": data}
+        json.dump(saved, f, indent=2)
+    return {"status": "saved", "config": saved}
 
 @app.post("/api/v1/custom/upload-image")
-async def upload_custom_image(file: UploadFile = File(...)):
-    """Uploads an image directly from browser into backend/storage/uploads/."""
+async def upload_custom_image(file: UploadFile = File(...), user: Dict[str, Any] = Depends(get_current_user)):
+    """Uploads an image directly from browser into backend/storage/uploads/ (max 25 MB)."""
+    content = await file.read()
+    if len(content) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Image file too large (max 25 MB).")
     filename = file.filename or "image.jpg"
     safe_base = "".join(c for c in filename if c.isalnum() or c in "._- ").strip() or "image.jpg"
     safe_name = f"upload_{int(time.time() * 1000)}_{safe_base}"
     save_path = os.path.join(settings.UPLOADS_DIR, safe_name)
     with open(save_path, "wb") as f:
-        content = await file.read()
         f.write(content)
 
     return {
@@ -720,12 +830,19 @@ async def upload_custom_image(file: UploadFile = File(...)):
 
 @app.post("/api/v1/custom/generate")
 @app.post("/api/v1/custom/render")
-def start_custom_video_generation(payload: CustomVideoPayload, background_tasks: BackgroundTasks):
+def start_custom_video_generation(payload: CustomVideoPayload, background_tasks: BackgroundTasks, user: Dict[str, Any] = Depends(get_current_user)):
     """Triggers custom storyboard video generation (supports both /generate and /render)."""
     config_dict = payload.model_dump()
     job_id = pipeline_service.create_custom_job(config_dict)
-    background_tasks.add_task(pipeline_service.run_custom_pipeline, job_id)
     scene_cnt = len(payload.scenes or payload.demonstration_scenes or [])
+    auth_db_service.record_video(
+        user_id=user["id"],
+        filename=f"video_{job_id}.mp4",
+        title=config_dict.get("title") or "Rendered Video",
+        scene_count=scene_cnt,
+        project_id=config_dict.get("project_id"),
+    )
+    background_tasks.add_task(pipeline_service.run_custom_pipeline, job_id)
     return {
         "job_id": job_id,
         "status": "QUEUED",
@@ -734,7 +851,7 @@ def start_custom_video_generation(payload: CustomVideoPayload, background_tasks:
     }
 
 @app.get("/api/v1/videos/status/{job_id}")
-def check_job_status(job_id: str):
+def check_job_status(job_id: str, user: Dict[str, Any] = Depends(get_current_user)):
     """Polls live progress of generation job."""
     job = pipeline_service.get_job(job_id)
     if not job:
@@ -755,8 +872,10 @@ def check_job_status(job_id: str):
     return job
 
 @app.get("/api/v1/videos/list")
-def list_created_videos():
-    """Lists only finally completed MP4 videos from outputs/ with their titles."""
+def list_created_videos(user: Dict[str, Any] = Depends(get_current_user)):
+    """Lists completed MP4 videos scoped to the signed-in user (admins see all)."""
+    user_video_rows = {v["filename"]: v for v in auth_db_service.list_user_videos(user["id"])}
+    is_admin = user.get("role") == "admin"
     meta_path = os.path.join(settings.STORAGE_DIR, "created_videos.json")
     meta = {}
     if os.path.exists(meta_path):
@@ -771,6 +890,8 @@ def list_created_videos():
     if os.path.exists(settings.OUTPUTS_DIR):
         for fname in os.listdir(settings.OUTPUTS_DIR):
             if not fname.lower().endswith(".mp4"):
+                continue
+            if not is_admin and fname not in user_video_rows:
                 continue
             fpath = os.path.join(settings.OUTPUTS_DIR, fname)
             if not os.path.isfile(fpath):
@@ -822,11 +943,13 @@ def list_created_videos():
     }
 
 @app.delete("/api/v1/videos/{filename}")
-def delete_created_video(filename: str):
-    """Permanently deletes a finished MP4 video from outputs/ and its metadata."""
+def delete_created_video(filename: str, user: Dict[str, Any] = Depends(get_current_user)):
+    """Permanently deletes a finished MP4 video from outputs/ and its metadata (owner or admin only)."""
     safe_name = os.path.basename(filename)
     if not safe_name.lower().endswith(".mp4"):
         raise HTTPException(status_code=400, detail="Invalid video filename")
+    if not auth_db_service.user_owns_video(user["id"], safe_name, user.get("role", "user")):
+        raise HTTPException(status_code=403, detail="You do not have permission to delete this video.")
 
     file_path = os.path.join(settings.OUTPUTS_DIR, safe_name)
     if not os.path.exists(file_path):
@@ -834,6 +957,7 @@ def delete_created_video(filename: str):
 
     try:
         os.remove(file_path)
+        auth_db_service.delete_user_video(user["id"], safe_name, user.get("role", "user"))
         short_id = safe_name.replace("video_", "").replace(".mp4", "")
         thumb_path = os.path.join(settings.OUTPUTS_DIR, f"thumb_{short_id}.jpg")
         if os.path.exists(thumb_path):
