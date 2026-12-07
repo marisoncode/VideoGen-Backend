@@ -274,7 +274,12 @@ class ScriptAgent:
                 # Never duplicate clean_vis across s1 and s2: s1 depicts the first beat, s2 depicts part2_text's distinct beat
                 action1 = part1_text.strip().rstrip('.') if (len(clean_vis) < 15 or "core visual concept" in clean_vis.lower()) else clean_vis
                 p2_beat = part2_text.strip().rstrip('.')
-                action2 = f"{p2_beat}" if p2_beat else f"next story beat following {clean_vis}"
+                present_list = [str(c).strip() for c in (target_scene.get("characters_present") or []) if str(c).strip()]
+                missing_chars = [c for c in present_list if c.lower() not in p2_beat.lower()]
+                if missing_chars and p2_beat:
+                    action2 = f"{' and '.join(missing_chars)} together in scene: {p2_beat}"
+                else:
+                    action2 = f"{p2_beat}" if p2_beat else f"next story beat following {clean_vis}"
 
                 s1 = dict(target_scene)
                 s1["title"] = f"{base_title} (Part 1)"
@@ -449,7 +454,11 @@ VISUAL RULES — CRITICAL FOR AI IMAGE QUALITY:
     - In EVERY `visual_action`, write a vivid, cinematic, story-driven description starting with the dramatic ACTION and EMOTION first: (1) camera framing + dramatic action & pose, (2) clear facial emotion, (3) character's exact appearance/outfit from `character_profiles`, (4) exact setting/lighting. Make sure a viewer can tell the exact story beat just by looking at the image!
   * DUAL-EMOTION SPLIT SCENE RULE: One emotion = one scene. NEVER show character transitioning emotions within a single scene's visual_action.
   * NO DUPLICATE SCENES OR PROMPTS: Every single scene MUST have a unique title, unique visual_action depicting a distinct story beat/action, and specific facial_motion emotion. NEVER copy or repeat visual_action across multiple scenes.
-  * CHARACTER CAST INTEGRITY: Every key character introduced must appear in its own dedicated opening scene.
+  * CHARACTER CAST INTEGRITY & COLLABORATIVE HUMAN SCENES (MANDATORY FOR ALL STORIES & LESSONS):
+    - Every key character must be defined in `character_profiles` and kept visible on screen whenever they participate in or react to a beat.
+    - MULTI-CHARACTER HUMAN INTERACTION & DUAL REACTIONS: Whenever a story or lesson involves two or more human characters interacting (e.g., Mother & Baby, Parent & Child, Teacher & Student, Friends, Shopkeeper & Customer), BOTH/ALL active human characters MUST appear together in the same frame!
+    - NEVER isolate only one character (such as showing only the baby alone) when another character is guiding, holding a prop, speaking, or reacting. List ALL active human characters in `characters_present` (e.g. `["Mother", "Baby"]`) and describe EACH character's pose, action, prop, and facial reaction in `visual_action` (e.g., "loving mother smiling warmly while holding a round baby mirror, AND her baby gazing excitedly at the reflection with wide bright eyes and a joyful open-mouthed grin").
+    - Write detailed, vivid `narration` (3-5 full sentences, ~{words_per_scene} words per scene) that explicitly brings out what each main character is doing, feeling, and saying.
   * NO ANIMAL CHIMERAS — STRICT ONE-SPECIES-PER-SCENE RULE (MANDATORY):
     - AI image models (FLUX) ALWAYS merge two different animal species into mutant hybrids (like a monkey-headed crocodile or 2-headed animal) if both animals appear in the same `visual_action`!
     - Therefore, you MUST use strict SHOT-REVERSE-SHOT cinematography:

@@ -151,14 +151,36 @@ class DesignAgent:
                         if pkey.lower() == str(cname).lower() or str(cname).lower() in pkey.lower():
                             if pkey not in matched_names:
                                 matched_names.append(pkey)
+
+                # Chimera guard: classify animal vs human profiles before scanning narration/action
+                animal_kw_re = re.compile(r'\b(monkey|monkeys|crocodile|crocodiles|fox|jackal|crow|bird|lion|tiger|bear|wolf|dog|puppy|cat|kitten|rabbit|deer|elephant|eagle|owl|sparrow|falcon|dragon|dinosaur|snake|horse)\b', re.IGNORECASE)
+                all_profile_animals = [p for p in profiles if animal_kw_re.search(f"{p} {profiles.get(p, '')}")]
+                combined_scene_txt = f"{action_raw} {narration}".lower()
+
+                # Always match any human character mentioned in action_raw or narration (never drop co-acting humans like Mother + Baby)
+                for pkey in profiles:
+                    if pkey not in all_profile_animals and pkey not in matched_names:
+                        if pkey.lower() in combined_scene_txt:
+                            matched_names.append(pkey)
+
+                # If still no characters matched (e.g. animals omitted from characters_present), scan text for all profiles
                 if not matched_names:
-                    combined_scene_txt = f"{action_raw} {narration}".lower()
                     for pkey in profiles:
                         if pkey.lower() in combined_scene_txt:
                             matched_names.append(pkey)
-                # Chimera guard: never inject 2+ different animal species into the same image prompt
-                animal_kw_re = re.compile(r'\b(monkey|monkeys|crocodile|crocodiles|fox|jackal|crow|bird|lion|tiger|bear|wolf|dog|puppy|cat|kitten|rabbit|deer|elephant|eagle|owl|sparrow|falcon|dragon|dinosaur|snake|horse)\b', re.IGNORECASE)
-                all_profile_animals = [p for p in profiles if animal_kw_re.search(f"{p} {profiles.get(p, '')}")]
+
+                # Collaborative Parent & Baby / Child guard: if one of the pair is present in a non-presenter scene and the other exists in profiles, keep both together!
+                if not is_presenter_slot:
+                    parent_keys = [p for p in profiles if p not in all_profile_animals and re.search(r'\b(mother|mom|mama|father|dad|parent)\b', f"{p} {profiles.get(p, '')}", re.IGNORECASE)]
+                    child_keys = [p for p in profiles if p not in all_profile_animals and re.search(r'\b(baby|infant|toddler|child|son|daughter)\b', f"{p} {profiles.get(p, '')}", re.IGNORECASE)]
+                    if parent_keys and child_keys:
+                        has_parent = any(p in matched_names for p in parent_keys)
+                        has_child = any(c in matched_names for c in child_keys)
+                        if has_parent or has_child:
+                            for pk in parent_keys + child_keys:
+                                if pk not in matched_names:
+                                    matched_names.append(pk)
+
                 animal_matches = [m for m in matched_names if m in all_profile_animals]
                 if len(animal_matches) > 1:
                     primary_animal = animal_matches[0]
