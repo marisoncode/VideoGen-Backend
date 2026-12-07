@@ -37,10 +37,8 @@ def send_otp_email(to_email: str, code: str, purpose: str = "register") -> None:
 
     is_reset = purpose in ("reset_password", "forgot_password")
     subject = (
-        "MIWAY Video Studio — Password Reset Verification Code"
         "MIWAY Video Studio — Password Reset Code"
         if is_reset
-        else "MIWAY Video Studio — Account Verification Code"
         else "MIWAY Video Studio — Verify Your Email"
     )
     badge_text = "PASSWORD RESET" if is_reset else "ACCOUNT VERIFICATION"
