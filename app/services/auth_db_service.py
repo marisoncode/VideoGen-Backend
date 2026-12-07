@@ -182,7 +182,7 @@ class AuthDBService:
             ).fetchone()
             return dict(row) if row else None
 
-    def create_verification_code(self, email: str, purpose: str, ttl_seconds: int = 600) -> str:
+    def create_verification_code(self, email: str, purpose: str, ttl_seconds: int = 180) -> str:
         clean_email = email.strip().lower()
         if not clean_email or "@" not in clean_email:
             raise ValueError("Please enter a valid email address.")
