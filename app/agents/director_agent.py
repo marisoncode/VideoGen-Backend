@@ -47,78 +47,47 @@ class DirectorAgent:
         selected_avatar: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
-        Stage 1: Autonomous creation flow up to the interactive approval board.
-        Paces and calculates scenes according to target_duration.
-        Supports textbook chapter extraction and target educational audience.
+        Stage 1: Autonomous creation flow via LangGraph (Script -> Design -> Image -> VisionCritic loop)
+        with SQLite checkpointing up to the interactive approval board.
         """
-        print(f"[DirectorAgent] Starting creation with style='{design_style}', target_duration={target_duration}s, audience='{target_audience}'...")
+        from app.graphs.storyboard_graph import run_storyboard_graph
 
-        # 1. Script Agent handles text/document processing calibrated to target_duration
-        script_output = script_agent.process_input(
-            input_mode=input_mode,
-            topic_prompt=topic_prompt,
-            script_text=script_text,
-            file_bytes=file_bytes,
-            filename=filename,
-            live_url=live_url,
-            chapter_topic=chapter_topic,
-            target_audience=target_audience,
-            target_duration=target_duration,
-            language=language,
-            narration_mode=narration_mode,
-            selected_avatar=selected_avatar
+        n_mode_norm = (narration_mode or "presenter_plus_visuals").strip().lower()
+        thread_id = f"sb_{int(time.time() * 1000)}"
+        print(f"[DirectorAgent] Starting LangGraph creation (thread={thread_id}, style='{design_style}', duration={target_duration}s)...")
+
+        graph_state = run_storyboard_graph(
+            initial_state={
+                "input_mode": input_mode,
+                "topic_prompt": topic_prompt,
+                "script_text": script_text,
+                "file_bytes": file_bytes,
+                "filename": filename,
+                "live_url": live_url,
+                "chapter_topic": chapter_topic,
+                "target_audience": target_audience,
+                "design_style": design_style or "pixar_3d",
+                "custom_character": custom_character,
+                "custom_environment": custom_environment,
+                "custom_design_prompt": custom_design_prompt,
+                "target_duration": target_duration,
+                "generate_images": generate_images,
+                "language": language,
+                "narration_mode": n_mode_norm,
+                "selected_avatar": selected_avatar,
+                "max_retries": 2,
+            },
+            thread_id=thread_id,
         )
-        raw_scenes = script_output["scenes"]
+
+        script_output = graph_state["script_output"]
+        scenes_with_images = graph_state["designed_scenes"]
         project_title = script_output["title"]
         introduction = script_output.get("introduction", "")
         est_total = script_output.get("estimated_total_duration", target_duration)
 
-        # 2. Design Agent infuses visual art direction and character prompts
-        n_mode_norm = (narration_mode or "presenter_plus_visuals").strip().lower()
-        designed_scenes = design_agent.design_scenes(
-            scenes=raw_scenes,
-            style_id=design_style or "pixar_3d",
-            custom_character=custom_character,
-            custom_environment=custom_environment,
-            custom_design_prompt=custom_design_prompt,
-            character_profiles=script_output.get("character_profiles"),
-            primary_setting=script_output.get("primary_setting"),
-            narration_mode=n_mode_norm,
-            selected_avatar=selected_avatar
-        )
-
-        # Preserve estimated_duration, concept_summary, source_reference
-        for idx, ds in enumerate(designed_scenes):
-            if idx < len(raw_scenes):
-                if "estimated_duration" in raw_scenes[idx]:
-                    ds["estimated_duration"] = raw_scenes[idx]["estimated_duration"]
-                if "concept_summary" in raw_scenes[idx]:
-                    ds["concept_summary"] = raw_scenes[idx]["concept_summary"]
-                if "source_reference" in raw_scenes[idx]:
-                    ds["source_reference"] = raw_scenes[idx]["source_reference"]
-
-        # 3. Image Agent renders 16:9 visuals (only if generate_images is requested)
-        if generate_images:
-            scenes_with_images = image_agent.generate_storyboard_images(designed_scenes)
-            for s in scenes_with_images:
-                if s.get("preview_url"):
-                    s["image_history"] = [{
-                        "preview_url": s["preview_url"],
-                        "image_path": s.get("image_path", ""),
-                        "image_prompt": s.get("image_prompt", ""),
-                        "label": "Version 1",
-                        "timestamp": time.time()
-                    }]
-        else:
-            scenes_with_images = designed_scenes
-            for s in scenes_with_images:
-                s["preview_url"] = None
-                s["image_path"] = ""
-                s["image_history"] = []
-
         lang_norm = (language or "en").strip().lower()
         default_sub_font = "Nirmala UI" if lang_norm in ("ta", "tamil", "bilingual", "ta-en", "tanglish") else "Arial"
-        n_mode_norm = (narration_mode or "presenter_plus_visuals").strip().lower()
 
         # Apply selected presenter avatar ONLY to Intro (first) and Outro (last) scenes in presenter_plus_visuals mode;
         # in pure voiceover mode, ensure no scenes have is_avatar enabled.
@@ -171,9 +140,48 @@ class DirectorAgent:
         return project_config
 
     def regenerate_scene_visual(self, scene_index: int, custom_prompt: str) -> Dict[str, Any]:
-        """Delegates image regeneration to ImageAgent with prompt clarification."""
+        """Delegates image regeneration to ImageAgent with prompt clarification + VisionCritic self-correction."""
+        from app.agents.vision_critic_agent import vision_critic_agent
+
         clarified_prompt = design_agent._disambiguate_and_clarify_visual(custom_prompt)
         img_res = image_agent.regenerate_scene_image(scene_index, clarified_prompt)
+
+        # Look up expected characters/narration for Vision QA
+        expected_chars = []
+        scene_narration = ""
+        if os.path.exists(PROJECT_INPUT_JSON):
+            try:
+                with open(PROJECT_INPUT_JSON, "r", encoding="utf-8") as f:
+                    pdata = json.load(f)
+                for s in pdata.get("scenes", []):
+                    if s.get("scene_number") == scene_index:
+                        expected_chars = s.get("characters_present") or []
+                        scene_narration = s.get("narration") or ""
+                        break
+            except Exception:
+                pass
+
+        # Run Vision Critic QA and auto-retry once if a character/fault is flagged
+        if img_res.get("local_path") and os.path.exists(img_res["local_path"]):
+            qa = vision_critic_agent.inspect_scene(
+                image_path=img_res["local_path"],
+                visual_action=clarified_prompt,
+                characters_present=expected_chars,
+                narration=scene_narration,
+                scene_number=scene_index,
+            )
+            if not qa.get("passed", True) and qa.get("fix_instruction"):
+                print(f"[VisionCritic] Auto-correcting Scene {scene_index}: {qa['reason']}")
+                clarified_prompt = f"{qa['fix_instruction']}. {clarified_prompt}"
+                img_res = image_agent.regenerate_scene_image(scene_index, clarified_prompt)
+                qa = vision_critic_agent.inspect_scene(
+                    image_path=img_res["local_path"],
+                    visual_action=clarified_prompt,
+                    characters_present=expected_chars,
+                    narration=scene_narration,
+                    scene_number=scene_index,
+                )
+            img_res["vision_qa"] = qa
 
         # Update in project_input.json
         image_history = []
