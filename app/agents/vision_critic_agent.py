@@ -16,6 +16,19 @@ class VisionCriticAgent:
 
     GROQ_VISION_MODEL = "meta-llama/llama-4-scout-17b-16e-instruct"
 
+    def _get_groq_api_keys(self) -> List[str]:
+        """Returns configured Groq API keys in rotation order from env/settings."""
+        from app.core.config import settings
+        raw_keys = [
+            os.getenv("GROQ_API_KEY", "").strip() or getattr(settings, "GROQ_API_KEY", "").strip(),
+            os.getenv("GROQ_API_KEY_2", "").strip() or getattr(settings, "GROQ_API_KEY_2", "").strip(),
+        ]
+        keys: List[str] = []
+        for k in raw_keys:
+            if k and k.startswith("gsk_") and k not in keys:
+                keys.append(k)
+        return keys
+
     def inspect_scene(
         self,
         image_path: str,
@@ -35,8 +48,7 @@ class VisionCriticAgent:
                 "fix_instruction": "Ensure a valid scene image is generated."
             }
 
-        from app.agents.script_agent import script_agent
-        api_keys = script_agent.get_groq_api_keys()
+        api_keys = self._get_groq_api_keys()
         if not api_keys:
             return {
                 "passed": True,
