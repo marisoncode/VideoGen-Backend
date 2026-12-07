@@ -114,12 +114,16 @@ class ImageAgent:
         import re
         s = prompt
         patterns = [
-            (r'\b(undress|bare|naked|flesh|sensual|intimate|chest)\b', 'clothed'),
+            (r'\b(undress|bare|naked|flesh|sensual|intimate|chest|breast|nipple)\b', 'fully clothed'),
+            (r'\b(skin)\b', 'warm animated complexion'),
+            (r'\b(kiss|kissing|cuddle|cuddling|hugging|hug)\b', 'smiling warmly beside'),
+            (r'\b(infant|newborn)\b', 'fully clothed young child'),
+            (r'\b(baby)\b', 'fully clothed cute toddler'),
             (r'\b(subsurface scattering)\b', 'smooth stylized lighting'),
             (r'\b(checking the swing straps|swing straps|straps)\b', 'holding the swing ropes safely'),
             (r'\b(lifting (the )?baby\'s legs|kicking legs|lifting legs)\b', 'gently rocking in rhythm'),
-            (r'\b(positioning the baby|positioning)\b', 'supporting the baby'),
-            (r'\b(lying down on a bed|on the bed|bed|crib)\b', 'resting comfortably'),
+            (r'\b(positioning the baby|positioning)\b', 'supporting the child'),
+            (r'\b(lying down on a bed|on the bed|bed|crib)\b', 'sitting comfortably on a playmat'),
         ]
         for pat, rep in patterns:
             s = re.sub(pat, rep, s, flags=re.IGNORECASE)

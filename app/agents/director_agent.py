@@ -161,19 +161,9 @@ class DirectorAgent:
             except Exception:
                 pass
 
-        # Run Vision Critic QA and auto-retry once if a character/fault is flagged
+        # Run Vision Critic QA and auto-retry once if a character/fault is flagged (non-fatal if retry fails)
         if img_res.get("local_path") and os.path.exists(img_res["local_path"]):
-            qa = vision_critic_agent.inspect_scene(
-                image_path=img_res["local_path"],
-                visual_action=clarified_prompt,
-                characters_present=expected_chars,
-                narration=scene_narration,
-                scene_number=scene_index,
-            )
-            if not qa.get("passed", True) and qa.get("fix_instruction"):
-                print(f"[VisionCritic] Auto-correcting Scene {scene_index}: {qa['reason']}")
-                clarified_prompt = f"{qa['fix_instruction']}. {clarified_prompt}"
-                img_res = image_agent.regenerate_scene_image(scene_index, clarified_prompt)
+            try:
                 qa = vision_critic_agent.inspect_scene(
                     image_path=img_res["local_path"],
                     visual_action=clarified_prompt,
@@ -181,7 +171,26 @@ class DirectorAgent:
                     narration=scene_narration,
                     scene_number=scene_index,
                 )
-            img_res["vision_qa"] = qa
+                if not qa.get("passed", True) and qa.get("fix_instruction"):
+                    print(f"[VisionCritic] Auto-correcting Scene {scene_index}: {qa['reason']}")
+                    retry_prompt = f"{qa['fix_instruction']}. {clarified_prompt}"
+                    try:
+                        retry_res = image_agent.regenerate_scene_image(scene_index, retry_prompt)
+                        if retry_res and retry_res.get("local_path") and os.path.exists(retry_res["local_path"]):
+                            clarified_prompt = retry_prompt
+                            img_res = retry_res
+                            qa = vision_critic_agent.inspect_scene(
+                                image_path=img_res["local_path"],
+                                visual_action=clarified_prompt,
+                                characters_present=expected_chars,
+                                narration=scene_narration,
+                                scene_number=scene_index,
+                            )
+                    except Exception as retry_err:
+                        print(f"[VisionCritic] Auto-retry skipped on Scene {scene_index} (keeping first valid image): {retry_err}")
+                img_res["vision_qa"] = qa
+            except Exception as qa_err:
+                print(f"[VisionCritic] QA skipped on Scene {scene_index}: {qa_err}")
 
         # Update in project_input.json
         image_history = []
