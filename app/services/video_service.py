@@ -172,6 +172,14 @@ class VideoService:
 
         return output_clip_path
 
+    @staticmethod
+    def _is_low_memory_env() -> bool:
+        """Detects constrained cloud containers like Render Free Tier (512 MB RAM)."""
+        return bool(
+            os.getenv("RENDER", "").strip()
+            or os.getenv("LOW_MEMORY_RENDER", "").strip() in ("1", "true", "yes")
+        )
+
     @classmethod
     def render_image_audio_clip(
         cls,
@@ -189,13 +197,24 @@ class VideoService:
         subtitle_style: str = "clean_white"
     ) -> str:
         """
-        Renders a cinematic 1080p video clip from a slide image with dynamic camera motion
-        (Ken Burns zoom-in, pull-back, pan) and speech-synchronized burned subtitles (zero shadow, custom font).
+        Renders a cinematic video clip from a slide image with dynamic camera motion
+        and speech-synchronized burned subtitles. Automatically scales down to 720p + single-thread
+        on Render Free Tier (512 MB RAM) to prevent OOM crashes.
         """
         os.makedirs(os.path.dirname(output_clip_path), exist_ok=True)
+        low_mem = cls._is_low_memory_env()
+        if low_mem:
+            width, height = 1280, 720
+            fps = 24
+            zp_w, zp_h = 1600, 900
+            thread_args = ["-threads", "1"]
+        else:
+            fps = 30
+            zp_w, zp_h = 2560, 1440
+            thread_args = []
+
         dur = cls.get_audio_duration(audio_path)
-        fps = 30
-        d_frames = max(30, int(dur * fps))
+        d_frames = max(fps, int(dur * fps))
 
         speech_text = narration.strip() if (narration and narration.strip()) else subtitle_text.strip()
         srt_path = output_clip_path + ".srt"
@@ -241,7 +260,7 @@ class VideoService:
 
         if has_motion:
             filter_complex = (
-                f"[0:v]scale=2560:1440,setsar=1,"
+                f"[0:v]scale={zp_w}:{zp_h},setsar=1,"
                 f"zoompan=z='{z_expr}':x='{x_expr}':y='{y_expr}':d={d_frames}:s={width}x{height}:fps={fps}"
                 f"{sub_filter}"
                 f"{drawtext_filter}[v]"
@@ -253,15 +272,16 @@ class VideoService:
                 "-filter_complex", filter_complex,
                 "-map", "[v]", "-map", "1:a",
                 "-t", str(dur),
+                *thread_args,
                 "-c:v", "libx264", "-preset", "ultrafast",
                 "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
                 "-pix_fmt", "yuv420p",
                 output_clip_path
             ]
         else:
-            # Fill full 1920x1080 widescreen width without cropping and without sidebars
+            # Fill full widescreen width without cropping and without sidebars
             filter_complex = (
-                f"[0:v]scale={width}:{height},setsar=1"
+                f"[0:v]scale={width}:{height},setsar=1,fps={fps}"
                 f"{sub_filter}"
                 f"{drawtext_filter}[v]"
             )
@@ -272,6 +292,7 @@ class VideoService:
                 "-filter_complex", filter_complex,
                 "-map", "[v]", "-map", "1:a",
                 "-t", str(dur),
+                *thread_args,
                 "-c:v", "libx264", "-preset", "ultrafast",
                 "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
                 "-pix_fmt", "yuv420p",
@@ -288,9 +309,41 @@ class VideoService:
     @classmethod
     def assemble_full_video(cls, clip_paths: List[str], output_path: str) -> str:
         """
-        Concatenates all scene clips into a finalized 1080p Full HD MP4 video.
+        Concatenates all scene clips into a finalized MP4 video.
+        On low-memory environments (Render Free Tier), uses FFmpeg's stream-copy concat demuxer
+        (<20 MB RAM) instead of decoding all clips simultaneously.
         """
         os.makedirs(os.path.dirname(output_path), exist_ok=True)
+
+        if cls._is_low_memory_env() and clip_paths:
+            concat_txt = output_path + ".concat.txt"
+            try:
+                with open(concat_txt, "w", encoding="utf-8") as f:
+                    for cp in clip_paths:
+                        abs_p = os.path.abspath(cp).replace("\\", "/").replace("'", "'\\''")
+                        f.write(f"file '{abs_p}'\n")
+                cmd_copy = [
+                    FFMPEG_BIN, "-y",
+                    "-f", "concat", "-safe", "0", "-i", concat_txt,
+                    "-c", "copy",
+                    "-movflags", "+faststart",
+                    output_path,
+                ]
+                subprocess.run(cmd_copy, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if os.path.exists(output_path) and os.path.getsize(output_path) > 1000:
+                    return output_path
+            except Exception as e:
+                print(f"[VideoService] Low-memory concat copy fallback notice: {e}")
+            finally:
+                if os.path.exists(concat_txt):
+                    try:
+                        os.remove(concat_txt)
+                    except Exception:
+                        pass
+
+        low_mem = cls._is_low_memory_env()
+        out_w, out_h = (1280, 720) if low_mem else (1920, 1080)
+        out_fps = 24 if low_mem else 30
 
         input_args = []
         filter_inputs_v = []
@@ -298,7 +351,7 @@ class VideoService:
 
         for i, clip in enumerate(clip_paths):
             input_args.extend(["-i", clip])
-            filter_inputs_v.append(f"[{i}:v]scale=1920:1080,setsar=1,fps=30[v{i}]")
+            filter_inputs_v.append(f"[{i}:v]scale={out_w}:{out_h},setsar=1,fps={out_fps}[v{i}]")
             filter_inputs_a.append(f"[{i}:a]aformat=sample_rates=44100:channel_layouts=stereo[a{i}]")
 
         n = len(clip_paths)
@@ -313,7 +366,8 @@ class VideoService:
             *input_args,
             "-filter_complex", full_filter,
             "-map", "[outv]", "-map", "[outa]",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+            *(["-threads", "1"] if low_mem else []),
+            "-c:v", "libx264", "-preset", "ultrafast" if low_mem else "veryfast", "-crf", "22" if low_mem else "20",
             "-c:a", "aac", "-b:a", "192k", "-pix_fmt", "yuv420p",
             output_path
         ]
