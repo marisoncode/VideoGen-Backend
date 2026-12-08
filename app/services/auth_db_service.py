@@ -39,21 +39,51 @@ def _get_jwt_secret() -> str:
 class AuthDBService:
     """
     Multi-tenant SaaS persistence & authentication service:
-    - Stores users (admin/user roles), per-user storyboard projects, and per-user rendered videos in SQLite.
-    - Provides bcrypt password hashing and HS256 JWT tokens.
+    - Automatically uses MongoDB Atlas when MONGODB_URI is configured (recommended for Render/cloud).
+    - Falls back to local SQLite (saas.db) when MONGODB_URI is not set.
+    - Stores users (admin/user roles), OTP verification codes, per-user projects, and video metadata.
     """
 
-    def __init__(self, db_path: str = SAAS_DB_PATH):
+    def __init__(self, db_path: str = SAAS_DB_PATH, mongo_uri: Optional[str] = None, db_name: Optional[str] = None):
+        from dotenv import load_dotenv
+        load_dotenv(os.path.join(settings.BASE_DIR, ".env"), override=False)
+
         self.db_path = db_path
-        os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
-        self._init_schema()
+        resolved_uri = (mongo_uri if mongo_uri is not None else os.getenv("MONGODB_URI", "")).strip()
+        resolved_db_name = (db_name if db_name is not None else os.getenv("MONGODB_DB_NAME", "videogen_saas")).strip() or "videogen_saas"
+
+        self.use_mongo = False
+        self.mongo_client = None
+        self.mdb = None
+
+        if resolved_uri:
+            try:
+                from pymongo import MongoClient, DESCENDING
+                self.mongo_client = MongoClient(resolved_uri, serverSelectionTimeoutMS=10000)
+                self.mdb = self.mongo_client[resolved_db_name]
+                # Ensure indexes cleanly
+                self.mdb.users.create_index("email", unique=True)
+                self.mdb.users.create_index("id", unique=True)
+                self.mdb.projects.create_index([("user_id", 1), ("updated_at", DESCENDING)])
+                self.mdb.projects.create_index("id", unique=True)
+                self.mdb.videos.create_index([("user_id", 1), ("created_at", DESCENDING)])
+                self.mdb.verification_codes.create_index([("email", 1), ("purpose", 1), ("created_at", DESCENDING)])
+                self.use_mongo = True
+                print(f"[AuthDBService] Connected to MongoDB Atlas database '{resolved_db_name}'.")
+            except Exception as e:
+                print(f"[AuthDBService] MongoDB connection notice ({e}) — falling back to local SQLite.")
+                self.use_mongo = False
+
+        if not self.use_mongo:
+            os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
+            self._init_sqlite_schema()
 
     def _conn(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         return conn
 
-    def _init_schema(self):
+    def _init_sqlite_schema(self):
         with self._conn() as conn:
             conn.executescript(
                 """
@@ -134,6 +164,22 @@ class AuthDBService:
         if len(password or "") < 6:
             raise ValueError("Password must be at least 6 characters.")
 
+        if self.use_mongo:
+            if self.mdb.users.find_one({"email": clean_email}):
+                raise ValueError("An account with this email already exists.")
+            role = "admin" if self.mdb.users.count_documents({}) == 0 else "user"
+            uid = f"usr_{uuid.uuid4().hex[:12]}"
+            now = time.time()
+            self.mdb.users.insert_one({
+                "id": uid,
+                "email": clean_email,
+                "name": clean_name,
+                "password_hash": self.hash_password(password),
+                "role": role,
+                "created_at": now,
+            })
+            return {"id": uid, "email": clean_email, "name": clean_name, "role": role, "created_at": now}
+
         with self._conn() as conn:
             existing = conn.execute("SELECT id FROM users WHERE email = ?", (clean_email,)).fetchone()
             if existing:
@@ -150,6 +196,18 @@ class AuthDBService:
 
     def authenticate_user(self, email: str, password: str) -> Optional[Dict[str, Any]]:
         clean_email = email.strip().lower()
+        if self.use_mongo:
+            row = self.mdb.users.find_one({"email": clean_email}, {"_id": 0})
+            if not row or not self.verify_password(password, row.get("password_hash", "")):
+                return None
+            return {
+                "id": row["id"],
+                "email": row["email"],
+                "name": row["name"],
+                "role": row["role"],
+                "created_at": row["created_at"],
+            }
+
         with self._conn() as conn:
             row = conn.execute(
                 "SELECT id, email, name, password_hash, role, created_at FROM users WHERE email = ?",
@@ -166,6 +224,8 @@ class AuthDBService:
             }
 
     def get_user_by_id(self, user_id: str) -> Optional[Dict[str, Any]]:
+        if self.use_mongo:
+            return self.mdb.users.find_one({"id": user_id}, {"_id": 0, "password_hash": 0})
         with self._conn() as conn:
             row = conn.execute(
                 "SELECT id, email, name, role, created_at FROM users WHERE id = ?",
@@ -175,6 +235,8 @@ class AuthDBService:
 
     def get_user_by_email(self, email: str) -> Optional[Dict[str, Any]]:
         clean_email = email.strip().lower()
+        if self.use_mongo:
+            return self.mdb.users.find_one({"email": clean_email}, {"_id": 0, "password_hash": 0})
         with self._conn() as conn:
             row = conn.execute(
                 "SELECT id, email, name, role, created_at FROM users WHERE email = ?",
@@ -189,6 +251,23 @@ class AuthDBService:
         code = f"{secrets.randbelow(900000) + 100000}"
         now = time.time()
         vid = f"otp_{uuid.uuid4().hex[:12]}"
+
+        if self.use_mongo:
+            self.mdb.verification_codes.update_many(
+                {"email": clean_email, "purpose": purpose, "used": 0},
+                {"$set": {"used": 1}},
+            )
+            self.mdb.verification_codes.insert_one({
+                "id": vid,
+                "email": clean_email,
+                "purpose": purpose,
+                "code": code,
+                "expires_at": now + ttl_seconds,
+                "used": 0,
+                "created_at": now,
+            })
+            return code
+
         with self._conn() as conn:
             conn.execute(
                 "UPDATE verification_codes SET used = 1 WHERE email = ? AND purpose = ? AND used = 0",
@@ -206,6 +285,17 @@ class AuthDBService:
         if not clean_code:
             return False
         now = time.time()
+
+        if self.use_mongo:
+            row = self.mdb.verification_codes.find_one(
+                {"email": clean_email, "purpose": purpose, "used": 0},
+                sort=[("created_at", -1)],
+            )
+            if not row or row["expires_at"] < now or row["code"] != clean_code:
+                return False
+            self.mdb.verification_codes.update_one({"id": row["id"]}, {"$set": {"used": 1}})
+            return True
+
         with self._conn() as conn:
             row = conn.execute(
                 "SELECT id, code, expires_at FROM verification_codes WHERE email = ? AND purpose = ? AND used = 0 ORDER BY created_at DESC LIMIT 1",
@@ -222,6 +312,12 @@ class AuthDBService:
         clean_email = email.strip().lower()
         if len(new_password or "") < 6:
             raise ValueError("Password must be at least 6 characters.")
+        if self.use_mongo:
+            res = self.mdb.users.update_one(
+                {"email": clean_email},
+                {"$set": {"password_hash": self.hash_password(new_password)}},
+            )
+            return res.matched_count > 0
         with self._conn() as conn:
             cur = conn.execute(
                 "UPDATE users SET password_hash = ? WHERE email = ?",
@@ -242,6 +338,26 @@ class AuthDBService:
         config_copy["project_id"] = pid
         now = time.time()
 
+        if self.use_mongo:
+            existing = self.mdb.projects.find_one({"id": pid}, {"user_id": 1})
+            if existing:
+                if existing["user_id"] != user_id:
+                    raise HTTPException(status_code=403, detail="You do not have access to this project.")
+                self.mdb.projects.update_one(
+                    {"id": pid, "user_id": user_id},
+                    {"$set": {"title": title, "config": config_copy, "updated_at": now}},
+                )
+            else:
+                self.mdb.projects.insert_one({
+                    "id": pid,
+                    "user_id": user_id,
+                    "title": title,
+                    "config": config_copy,
+                    "created_at": now,
+                    "updated_at": now,
+                })
+            return config_copy
+
         with self._conn() as conn:
             existing = conn.execute(
                 "SELECT id, user_id FROM projects WHERE id = ?", (pid,)
@@ -261,6 +377,9 @@ class AuthDBService:
         return config_copy
 
     def get_latest_project(self, user_id: str) -> Optional[Dict[str, Any]]:
+        if self.use_mongo:
+            row = self.mdb.projects.find_one({"user_id": user_id}, sort=[("updated_at", -1)])
+            return row.get("config") if row else None
         with self._conn() as conn:
             row = conn.execute(
                 "SELECT config_json FROM projects WHERE user_id = ? ORDER BY updated_at DESC LIMIT 1",
@@ -271,6 +390,9 @@ class AuthDBService:
             return json.loads(row["config_json"])
 
     def get_project(self, user_id: str, project_id: str) -> Optional[Dict[str, Any]]:
+        if self.use_mongo:
+            row = self.mdb.projects.find_one({"id": project_id, "user_id": user_id})
+            return row.get("config") if row else None
         with self._conn() as conn:
             row = conn.execute(
                 "SELECT config_json FROM projects WHERE id = ? AND user_id = ?",
@@ -279,6 +401,12 @@ class AuthDBService:
             return json.loads(row["config_json"]) if row else None
 
     def list_projects(self, user_id: str) -> List[Dict[str, Any]]:
+        if self.use_mongo:
+            cursor = self.mdb.projects.find(
+                {"user_id": user_id},
+                {"_id": 0, "id": 1, "title": 1, "created_at": 1, "updated_at": 1},
+            ).sort("updated_at", -1)
+            return list(cursor)
         with self._conn() as conn:
             rows = conn.execute(
                 "SELECT id, title, created_at, updated_at FROM projects WHERE user_id = ? ORDER BY updated_at DESC",
@@ -287,6 +415,9 @@ class AuthDBService:
             return [dict(r) for r in rows]
 
     def delete_project(self, user_id: str, project_id: str) -> bool:
+        if self.use_mongo:
+            res = self.mdb.projects.delete_one({"id": project_id, "user_id": user_id})
+            return res.deleted_count > 0
         with self._conn() as conn:
             cur = conn.execute(
                 "DELETE FROM projects WHERE id = ? AND user_id = ?",
@@ -306,6 +437,18 @@ class AuthDBService:
     ):
         vid = f"vid_{uuid.uuid4().hex[:12]}"
         now = time.time()
+        if self.use_mongo:
+            self.mdb.videos.insert_one({
+                "id": vid,
+                "user_id": user_id,
+                "project_id": project_id,
+                "filename": filename,
+                "title": title,
+                "scene_count": scene_count,
+                "size_bytes": size_bytes,
+                "created_at": now,
+            })
+            return
         with self._conn() as conn:
             conn.execute(
                 "INSERT INTO videos (id, user_id, project_id, filename, title, scene_count, size_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -313,6 +456,12 @@ class AuthDBService:
             )
 
     def list_user_videos(self, user_id: str) -> List[Dict[str, Any]]:
+        if self.use_mongo:
+            cursor = self.mdb.videos.find(
+                {"user_id": user_id},
+                {"_id": 0, "filename": 1, "title": 1, "scene_count": 1, "size_bytes": 1, "project_id": 1, "created_at": 1},
+            ).sort("created_at", -1)
+            return list(cursor)
         with self._conn() as conn:
             rows = conn.execute(
                 "SELECT filename, title, scene_count, size_bytes, project_id, created_at FROM videos WHERE user_id = ? ORDER BY created_at DESC",
@@ -323,6 +472,8 @@ class AuthDBService:
     def user_owns_video(self, user_id: str, filename: str, role: str = "user") -> bool:
         if role == "admin":
             return True
+        if self.use_mongo:
+            return self.mdb.videos.find_one({"user_id": user_id, "filename": filename}) is not None
         with self._conn() as conn:
             row = conn.execute(
                 "SELECT id FROM videos WHERE user_id = ? AND filename = ?",
@@ -331,6 +482,12 @@ class AuthDBService:
             return row is not None
 
     def delete_user_video(self, user_id: str, filename: str, role: str = "user"):
+        if self.use_mongo:
+            if role == "admin":
+                self.mdb.videos.delete_many({"filename": filename})
+            else:
+                self.mdb.videos.delete_many({"user_id": user_id, "filename": filename})
+            return
         with self._conn() as conn:
             if role == "admin":
                 conn.execute("DELETE FROM videos WHERE filename = ?", (filename,))
