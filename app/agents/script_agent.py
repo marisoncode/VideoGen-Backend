@@ -186,23 +186,22 @@ class ScriptAgent:
 
     def _calculate_scene_bounds(self, target_duration: int) -> tuple[int, int]:
         """
-        Calculates optimal minimum and maximum scene counts for story/educational video pacing.
-        Every distinct story beat, micro-event, or emotional reaction gets its own scene.
-        Each visual keyframe lasts approx 8-12 seconds to give rich scene coverage.
-        For a 120s (2m) video, yields 10 to 15 scenes (~8-12s per scene).
+        Calculates optimal minimum and maximum scene counts for dynamic educational & story video pacing.
+        Each visual keyframe lasts approx 13 to 17 seconds so every scene has rich 2-4 sentence narration (~30-42 words).
+        For a 120s (2m) video, yields 7 to 9 scenes (~13-17s per scene).
         """
         if target_duration <= 35:
-            return 3, 5
-        elif target_duration <= 75:   # ~1 minute -> 6 to 9 scenes
-            return 6, 9
-        elif target_duration <= 135:  # ~2 minutes (120s) -> 10 to 15 scenes (~8-12s per scene)
-            return 10, 15
-        elif target_duration <= 195:  # ~3 minutes (180s) -> 15 to 20 scenes
-            return 15, 20
-        elif target_duration <= 255:  # ~4 minutes (240s) -> 20 to 26 scenes
-            return 20, 26
-        else:                         # 5 minutes (300s) -> 26 to 32 scenes
-            return 26, 32
+            return 2, 3
+        elif target_duration <= 75:   # ~1 minute (60s) -> 4 to 6 scenes (~10-15s per scene)
+            return 4, 6
+        elif target_duration <= 135:  # ~2 minutes (120s) -> 7 to 9 scenes (~13-17s per scene)
+            return 7, 9
+        elif target_duration <= 195:  # ~3 minutes (180s) -> 10 to 12 scenes (~15-18s per scene)
+            return 10, 12
+        elif target_duration <= 255:  # ~4 minutes (240s) -> 13 to 15 scenes
+            return 13, 15
+        else:                         # 5 minutes (300s) -> 16 to 20 scenes
+            return 16, 20
 
     def _enforce_scene_pacing(
         self,
@@ -246,11 +245,13 @@ class ScriptAgent:
             else:
                 candidate_indices = list(range(len(expanded)))
 
-            # Only consider scenes that have >= 2 sentences so we can cleanly split beats
-            splittable = [
-                i for i in candidate_indices
-                if len([sent for sent in re.split(r'(?<=[.!?])\s+', expanded[i].get("narration", "").strip()) if sent.strip()]) >= 2
-            ]
+            # Only consider scenes long enough to split cleanly without creating tiny 1-sentence fragments
+            splittable = []
+            for i in candidate_indices:
+                narr_i = expanded[i].get("narration", "").strip()
+                sents_i = [sent for sent in re.split(r'(?<=[.!?])\s+', narr_i) if sent.strip()]
+                if len(sents_i) >= 3 or (len(sents_i) >= 2 and len(narr_i.split()) >= 28):
+                    splittable.append(i)
             if not splittable:
                 break
 
@@ -284,13 +285,14 @@ class ScriptAgent:
                 s1 = dict(target_scene)
                 s1["title"] = f"{base_title} (Part 1)"
                 s1["narration"] = part1_text
-                s1["subtitle"] = sentences[0][:130]
+                s1["subtitle"] = re.sub(r'^\s*[A-Za-z][A-Za-z0-9 _\.-]{0,30}:\s*', '', sentences[0]).strip()[:130]
                 s1["visual_action"] = f"{action1}, {camera_angles[angle_idx_1]}"
 
                 s2 = dict(target_scene)
                 s2["title"] = f"{base_title} (Part 2)"
                 s2["narration"] = part2_text
-                s2["subtitle"] = sentences[mid][:130] if mid < len(sentences) else part2_text[:130]
+                raw_s2_sub = sentences[mid] if mid < len(sentences) else part2_text
+                s2["subtitle"] = re.sub(r'^\s*[A-Za-z][A-Za-z0-9 _\.-]{0,30}:\s*', '', raw_s2_sub).strip()[:130]
                 s2["visual_action"] = f"{action2}, {camera_angles[angle_idx_2]}"
                 s2["concept_summary"] = p2_beat[:120]
 
@@ -339,8 +341,8 @@ class ScriptAgent:
         total_target_words = int(target_duration * 2.3)
         min_scenes, max_scenes = self._calculate_scene_bounds(target_duration)
         avg_scenes = (min_scenes + max_scenes) / 2
-        avg_scene_dur = max(10, round(target_duration / avg_scenes))
-        words_per_scene = max(25, round(total_target_words / avg_scenes))
+        avg_scene_dur = max(12, round(target_duration / avg_scenes))
+        words_per_scene = max(30, round(total_target_words / avg_scenes))
 
         topic_instruction = f"Focus strictly on explaining: '{chapter_topic}'." if chapter_topic else "Explain the core educational concepts thoroughly."
         lang_code = (language or "en").strip().lower()
@@ -366,20 +368,23 @@ class ScriptAgent:
         if n_mode == "presenter_plus_visuals":
             presenter_voice_rule = (
                 f'- ON-SCREEN PRESENTER / NARRATOR MODE ({presenter_name}, {presenter_gender}, {presenter_role}):\n'
-                f'  * Scene 1 (Intro) MUST feature {presenter_name} ({presenter_gender} presenter) speaking warmly directly to the viewer ("Hello friends, I am {presenter_name}, and today...") to introduce the topic/story.\n'
-                f'  * The Final Scene (Outro) MUST bring {presenter_name} back on screen to wrap up the moral/lesson.\n'
-                '  * All middle scenes MUST use "Narrator: ..." voiceover and "[CharacterName]: ..." dialogue over the story visuals.\n'
+                f'  * ONLY Scene 1 (Intro) and the Final Scene (Outro) feature {presenter_name}:\n'
+                f'    - Scene 1 (Intro): {presenter_name} greets viewers warmly ("Hello friends, I am {presenter_name}...") and introduces the topic/story with an engaging hook (~22-30 words, 2-3 natural sentences).\n'
+                f'    - Final Scene (Outro): {presenter_name} returns to deliver the full recap, takeaway, and warm sign-off (~22-30 words, 2-3 sentences).\n'
+                f'  * STRICT NO-DUPLICATE-PRESENTER RULE: Scenes 2 through N-1 MUST NEVER feature, name, or be spoken by {presenter_name}! Never add a separate "{presenter_name} Recaps" scene before the Final Scene.\n'
+                '  * Middle scenes (Scenes 2 to N-1) use off-screen voiceover ("Narrator: ..." and "[CharacterName]: ..." dialogue when characters speak) over the story/concept visuals.\n'
             )
             presenter_visual_rule = (
                 f"  * STRICT SCENE SEPARATION — ON-SCREEN PRESENTER ({presenter_name}) vs. STORY VISUALS (MANDATORY):\n"
                 f"    - Scene 1 (Intro) and the Final Scene (Outro) MUST show ONLY {presenter_name} ({presenter_gender} {presenter_role}) alone in a warm 3D Pixar RBIQ studio setting — NEVER put story characters/animals in Scene 1 or Outro!\n"
-                "    - ALL middle scenes MUST show ONLY the story/concept characters and setting in action — NEVER put the presenter/host on screen in any middle scene!\n"
+                "    - ALL middle scenes (Scenes 2 to N-1) MUST show ONLY the story/concept characters and setting in action — NEVER put the presenter/host on screen or in `characters_present` in any middle scene!\n"
                 f"    - Define {presenter_name} in `character_profiles` matching a {presenter_gender} 3D Pixar presenter with a fixed outfit and appearance so Scene 1 and Outro look like the exact same person."
             )
         else:
             presenter_voice_rule = (
-                '- PURE STORY VOICEOVER MODE:\n'
-                '  * All scenes MUST use off-screen voiceover ("Narrator: ..." and "[CharacterName]: ..." dialogue) over the visual scenes. NEVER write an on-screen studio host/presenter intro or outro.\n'
+                '- PURE STORY / EXPLAINER VOICEOVER MODE:\n'
+                '  * All scenes MUST use off-screen voiceover ("Narrator: ..." and "[CharacterName]: ..." dialogue where characters speak) over the visual scenes. NEVER write an on-screen studio host/presenter intro or outro.\n'
+                '  * For stories/fables, open Scene 1 with a warm storyteller setting the stage (e.g. "Once upon a time, in a sunlit forest..." in English, or "முன்னொரு காலத்தில்..." in Tamil). For science/educational topics, open Scene 1 with an intriguing hook question or vivid real-world scenario.\n'
             )
             presenter_visual_rule = (
                 "  * STRICT CAST RULE (PURE VOICEOVER): Portray ONLY the actual characters/animals/subjects requested in the user's story or topic. "
@@ -391,28 +396,19 @@ class ScriptAgent:
 MANDATORY SPECIFICATIONS:
 - TARGET TOTAL VIDEO DURATION: {target_duration} seconds ({target_duration // 60}m {target_duration % 60}s).
 - MANDATORY SCENE COUNT: The 'scenes' array MUST contain between {min_scenes} and {max_scenes} distinct scenes!
-  * For a {target_duration}s video, writing fewer than {min_scenes} scenes is strictly forbidden.
-  * Every 13-16 seconds MUST transition to a new visual scene with a distinct camera angle.
-- SCRIPT LENGTH & WORD COUNT: Speech rate is 2.3 words/second.
+  * For a {target_duration}s video, aim right in the {min_scenes} to {max_scenes} scene range (~{avg_scene_dur}s per scene).
+  * Each scene should represent one complete, meaningful visual beat or concept (~13-17 seconds) with smooth transitions between scenes.
+- SCRIPT LENGTH, WORD COUNT & NARRATION CRAFT: Speech rate is 2.3 words/second.
   * TOTAL narration across all scenes combined must equal approximately {total_target_words} words.
-  * Each scene's narration must have approximately {words_per_scene} words (3-5 comprehensive sentences). Do NOT write brief 1-sentence summaries!
+  * Each middle scene's narration MUST have approximately {words_per_scene} words (**2 to 4 flowing, conversational sentences**).
+  * STRICTLY FORBIDDEN: Dry 1-sentence summaries, stiff textbook bullets, or repetitive sentence openers (never start every scene with the same pattern like "Narrator: X does Y, creating Z.").
+  * Write natural, warm, vivid narration meant to be spoken aloud: vary sentence rhythm, connect ideas smoothly from the previous scene ("Here is where things get fascinating...", "Because of that balance...", "Suddenly..."), use relatable analogies for educational topics, and rich sensory storytelling for fables.
 
-CORE CONTENT COVERAGE — ZERO TOLERANCE FOR SKIPPED SCENES:
-- SCENE BUDGET: For this {target_duration}s video, the minimum is {min_scenes} scenes and maximum is {max_scenes} scenes (each ~{avg_scene_dur}s). You MUST use the FULL scene budget. It is FORBIDDEN to stop at fewer than {min_scenes} scenes.
-- ONE EVENT = ONE SCENE, NO EXCEPTIONS: Each individual action, moment, or beat must be its own dedicated scene. NEVER merge two things into one. Examples of what must NEVER be merged:
-  * "monkey steals hats" and "hat seller wakes up" → these are TWO separate scenes, never one.
-  * "hat seller sits down" and "hat seller sleeps" → TWO separate scenes.
-  * "hat seller sees empty basket" (confusion) and "hat seller spots monkeys" (shock/anger) → TWO separate scenes.
-- SPLIT DUAL EMOTIONS — MANDATORY: If a character shifts from one emotion to another, those are TWO separate scenes. Each scene = one emotion = one distinct expression/pose. Examples:
-  * First scene: Hat seller stares at empty basket — CONFUSED (head tilted, one eyebrow raised, finger scratching temple)
-  * Next scene: Hat seller looks up and sees monkeys wearing his caps — SHOCKED then FURIOUS (jaw dropped wide, then fists clenched, brows V-furrowed, shouting)
-- MICRO-BEAT SEQUENCE (MANDATORY): Break every major story event into its constituent micro-beats, each as a separate scene:
-  * "Hat seller rests" → Scene: sitting down with tired expression → Scene: closing eyes → Scene: sleeping deeply
-  * "Monkeys steal hats" → Scene: monkeys silently descending while seller sleeps → Scene: monkeys curiously examining the basket → Scene: each monkey grabbing a cap and placing it on their head with gleeful mischief
-  * "Hat seller wakes up" → Scene: stirring, eyes half-open confused → Scene: seeing empty basket with panic → Scene: looking up at tree and seeing monkeys wearing caps — jaw dropped
-- CAUSE → EFFECT: Every cause must be its own scene BEFORE showing its effect. Never let a consequence appear without its cause depicted first.
-- CHARACTER REACTIONS HAVE THEIR OWN SCENES: Every reaction (surprise, joy, fear, frustration, wit, relief) is its own dedicated scene. Never skip a reaction.
-- STORY COMPLETENESS CHECK: Before finalizing, verify every story beat is covered: introduction → setup → inciting incident (each sub-beat) → rising action → climax → resolution → ending. Zero beats may be skipped.
+CORE CONTENT COVERAGE & CLEAN SCENE SPLITS:
+- SCENE BUDGET: For this {target_duration}s video, generate {min_scenes} to {max_scenes} well-paced scenes covering the complete arc: hook/introduction -> core setup -> key events/mechanisms -> climax/key insight -> resolution -> ending.
+- MEANINGFUL BEAT SEPARATION: Each distinct action, cause-and-effect step, or emotional shift gets its own scene — do NOT cram two unrelated events into one scene, and do NOT split a single moment into tiny 10-word fragments.
+- SPLIT DUAL EMOTIONS: If a character shifts from one clear emotion to another (e.g. confused at empty basket -> shocked/furious at seeing monkeys), give each emotion its own scene so the keyframe captures one unmistakable expression.
+- CAUSE -> EFFECT: Establish every cause before showing its effect.
 
 EMOTION DIRECTION — MANDATORY FOR EVERY SCENE:
 - In visual_action and facial_motion, name the EXACT emotion AND its EXACT physical expression. NEVER use vague words:
@@ -428,13 +424,12 @@ EMOTION DIRECTION — MANDATORY FOR EVERY SCENE:
 
 SPOKEN NARRATION VOICE & STORYTELLING PERSPECTIVE:
 - The 'narration' field is the EXACT spoken voiceover delivered by voice actor(s).
-{presenter_voice_rule}- STORYTELLER OPENING & NARRATOR VOICE (FOR STORIES / FABLES):
-  * ALWAYS open Scene 1 with a warm, engaging storyteller starting point that sets the stage (e.g. "Once upon a time, in a quiet sunlit forest..." in English, or "முன்னொரு காலத்தில், ஒரு பசுமையான காட்டில்..." in Tamil) before introducing the main action.
-  * Tell the story in third-person ("Narrator: ...") — NEVER have the narrator speak as "I" pretending to be the animal/character unless the user explicitly asked for first-person.
-  * Format narrator lines and character dialogue cleanly on separate lines:
-    "Narrator: [Storyteller narration describing what happens]\n[CharacterName]: [Character's spoken dialogue]"
-  * In scenes with no character dialogue, write "Narrator: [Storyteller narration]" — and ALWAYS keep `visual_action` focused 100% on the story world, setting, and characters in action (never put a narrator or host on screen!).
-- STRICTLY FORBIDDEN: Third-person stage directions in narration (e.g. "Camera pans", "The scene cuts"). The narration is ONLY what is spoken aloud.
+{presenter_voice_rule}- NARRATOR & DIALOGUE FORMATTING:
+  * Tell stories in third-person ("Narrator: ...") — NEVER have the narrator speak as "I" pretending to be an animal/character unless the user explicitly asked for first-person.
+  * When a scene includes spoken character dialogue, format lines cleanly on separate lines:
+    "Narrator: [Warm, descriptive 2-3 sentence narration]\n[CharacterName]: [Expressive spoken dialogue]"
+  * In narration-only scenes, write "Narrator: [Engaging 2-4 sentence spoken voiceover]" — and keep `visual_action` 100% focused on the story/concept world, never putting an off-screen narrator on screen!
+- STRICTLY FORBIDDEN: Stage directions in narration (e.g. "Camera pans", "The scene cuts"). Narration is ONLY what is spoken aloud.
 
 TARGET AUDIENCE: {target_audience}
 {topic_instruction}{language_rule}
@@ -542,7 +537,7 @@ Textbook Source Content:
                         {"role": "user", "content": prompt}
                     ],
                     "response_format": {"type": "json_object"},
-                    "temperature": 0.25,
+                    "temperature": 0.55,
                     "max_tokens": 8192
                 }
                 if "gpt-oss" in model:
@@ -572,7 +567,7 @@ Textbook Source Content:
                                     "model": model,
                                     "messages": followup_msgs,
                                     "response_format": {"type": "json_object"},
-                                    "temperature": 0.3,
+                                    "temperature": 0.6,
                                     "max_tokens": 8192
                                 }
                                 if "gpt-oss" in model:

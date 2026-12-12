@@ -86,7 +86,7 @@ class CloudflareConfigPayload(BaseModel):
     slot: Optional[str] = "user"
 
 class VideoProviderConfigPayload(BaseModel):
-    provider: str  # "wavespeed", "kie", "siliconflow", "deapi", "ltx", "magichour", or "replicate"
+    provider: str  # "wavespeed", "kie", "siliconflow", "deapi", "ltx", "magichour", "fal", or "replicate"
     api_key: str
 
 class RegenerateImagePayload(BaseModel):
@@ -94,8 +94,12 @@ class RegenerateImagePayload(BaseModel):
     image_prompt: str
 
 class CustomVideoPayload(BaseModel):
+    project_id: Optional[str] = None
     title: Optional[str] = ""
     introduction: Optional[str] = ""
+    language: Optional[str] = "en"
+    narration_mode: Optional[str] = "presenter_plus_visuals"
+    selected_avatar: Optional[Dict[str, Any]] = None
     target_audience: Optional[str] = "Middle School (Grade 6-8)"
     voice: Optional[str] = "Reference Voice Clone (100% Match)"
     background_music: Optional[str] = "inspiring_educational"
@@ -489,6 +493,7 @@ def get_video_providers_status():
     deapi_key = video_providers_service.get_deapi_key()
     ltx_key = video_providers_service.get_ltx_key()
     mh_key = video_providers_service.get_magic_hour_key()
+    fal_key = video_providers_service.get_fal_key()
     rep_key = os.getenv("REPLICATE_API_TOKEN", "").strip()
 
     def mask(k):
@@ -501,6 +506,7 @@ def get_video_providers_status():
         "deapi": {"configured": video_providers_service.is_deapi_configured(), "preview": mask(deapi_key), "model": "Ltx2_5_22B_Dist_INT8"},
         "ltx": {"configured": video_providers_service.is_ltx_configured(), "preview": mask(ltx_key), "model": "ltx-2-fast"},
         "magichour": {"configured": video_providers_service.is_magic_hour_configured(), "preview": mask(mh_key), "model": "ltx-2.5"},
+        "fal": {"configured": video_providers_service.is_fal_configured(), "preview": mask(fal_key), "model": "MiniMax Image-to-Video"},
         "replicate": {"configured": replicate_service.is_configured(), "preview": mask(rep_key), "model": "LTX-Video"},
     }
     any_conf = any(p["configured"] for p in providers.values())
@@ -522,6 +528,7 @@ def update_video_provider_config(payload: VideoProviderConfigPayload, admin: Dic
         "deapi": "DEAPI_API_KEY",
         "ltx": "LTX_API_KEY",
         "magichour": "MAGIC_HOUR_API_KEY",
+        "fal": "FAL_API_KEY",
         "replicate": "REPLICATE_API_TOKEN"
     }
     if prov not in var_map:

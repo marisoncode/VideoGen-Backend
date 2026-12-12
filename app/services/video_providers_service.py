@@ -67,6 +67,13 @@ class VideoProvidersService:
             or getattr(settings, "MAGIC_HOUR_API_KEY", "").strip()
         )
 
+    @staticmethod
+    def get_fal_key() -> str:
+        return (
+            os.getenv("FAL_API_KEY", "").strip()
+            or getattr(settings, "FAL_API_KEY", "").strip()
+        )
+
     def is_deapi_configured(self) -> bool:
         k = self.get_deapi_key()
         return bool(k and len(k) > 10)
@@ -89,6 +96,10 @@ class VideoProvidersService:
 
     def is_magic_hour_configured(self) -> bool:
         k = self.get_magic_hour_key()
+        return bool(k and len(k) > 10)
+
+    def is_fal_configured(self) -> bool:
+        k = self.get_fal_key()
         return bool(k and len(k) > 10)
 
     def try_deapi_img2video(
@@ -552,6 +563,119 @@ class VideoProvidersService:
             self._log("MagicHour", f"Notice: {e}")
 
         return None
+
+    def try_fal_img2video(
+        self,
+        image_path: str,
+        motion_prompt: str,
+        duration_sec: int = 5,
+        output_dir: Optional[str] = None
+    ) -> Optional[str]:
+        """Animates a keyframe using Fal AI's MiniMax image-to-video model."""
+        api_key = self.get_fal_key()
+        if not api_key or not os.path.exists(image_path):
+            return None
+
+        out_folder = output_dir or os.path.join(settings.BASE_DIR, "storage", "visual_cache", "fal_clips")
+        os.makedirs(out_folder, exist_ok=True)
+
+        ext = os.path.splitext(image_path)[1].lower()
+        mime = "image/png" if ext == ".png" else "image/jpeg"
+        with open(image_path, "rb") as image_file:
+            image_b64 = base64.b64encode(image_file.read()).decode("utf-8")
+
+        headers = {
+            "Authorization": f"Key {api_key}",
+            "Content-Type": "application/json",
+        }
+        enhanced_prompt = motion_prompt.strip() or "gentle natural character movement, soft blinking, warm smile, smooth cinematic motion"
+        payload = {
+            "prompt": enhanced_prompt,
+            "image_url": f"data:{mime};base64,{image_b64}",
+        }
+
+        try:
+            self._log("Fal AI", "Submitting MiniMax image-to-video request...")
+            submit_res = requests.post(
+                "https://queue.fal.run/fal-ai/minimax-video/image-to-video",
+                headers=headers,
+                json=payload,
+                timeout=60,
+            )
+            if submit_res.status_code not in [200, 201, 202]:
+                self._log("Fal AI", f"Submit HTTP {submit_res.status_code}: {submit_res.text[:180]}")
+                return None
+
+            submit_data = submit_res.json()
+            request_id = submit_data.get("request_id")
+            status_url = submit_data.get("status_url")
+            result_url = submit_data.get("response_url")
+            if not status_url:
+                self._log("Fal AI", f"No status URL returned: {submit_data}")
+                return None
+
+            start_time = time.time()
+            while time.time() - start_time < 600:
+                time.sleep(5)
+                status_res = requests.get(
+                    status_url,
+                    headers={"Authorization": f"Key {api_key}"},
+                    timeout=30,
+                )
+                if status_res.status_code != 200:
+                    self._log("Fal AI", f"Status HTTP {status_res.status_code}: {status_res.text[:120]}")
+                    continue
+
+                status_data = status_res.json()
+                status = str(status_data.get("status", "")).upper()
+                if status == "COMPLETED":
+                    break
+                if status in ["FAILED", "ERROR", "CANCELED", "CANCELLED"]:
+                    self._log("Fal AI", f"Request {request_id or 'unknown'} failed: {status_data}")
+                    return None
+            else:
+                self._log("Fal AI", f"Request {request_id or 'unknown'} timed out.")
+                return None
+
+            if not result_url:
+                result_url = status_url.replace("/status", "")
+            result_res = requests.get(
+                result_url,
+                headers={"Authorization": f"Key {api_key}"},
+                timeout=60,
+            )
+            if result_res.status_code != 200:
+                self._log("Fal AI", f"Result HTTP {result_res.status_code}: {result_res.text[:180]}")
+                return None
+
+            result_data = result_res.json()
+            video = result_data.get("video") or {}
+            video_url = video.get("url") if isinstance(video, dict) else None
+            if not video_url:
+                video_url = result_data.get("video_url")
+            if not video_url:
+                videos = result_data.get("videos") or []
+                if videos and isinstance(videos[0], dict):
+                    video_url = videos[0].get("url")
+            if not video_url:
+                self._log("Fal AI", f"No video URL in result: {result_data}")
+                return None
+
+            local_mp4 = os.path.join(out_folder, f"fal_{request_id or int(time.time() * 1000)}.mp4")
+            video_res = requests.get(video_url, stream=True, timeout=180)
+            if video_res.status_code != 200:
+                self._log("Fal AI", f"Download HTTP {video_res.status_code}")
+                return None
+            with open(local_mp4, "wb") as output_file:
+                for chunk in video_res.iter_content(chunk_size=8192):
+                    if chunk:
+                        output_file.write(chunk)
+
+            self._log("Fal AI", f"Saved animated clip: {local_mp4}")
+            return local_mp4
+        except Exception as e:
+            self._log("Fal AI", f"Notice: {e}")
+            return None
 
     def try_magic_hour_talking_avatar(
         self,

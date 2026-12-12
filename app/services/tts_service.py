@@ -93,6 +93,12 @@ FEMALE_CHARACTER_VOICES = [
     "en-US-AnaNeural",
 ]
 
+_ALL_MALE_VOICE_IDS = {v.lower() for v in MALE_CHARACTER_VOICES} | {"ta-in-valluvarneural"}
+_ALL_FEMALE_VOICE_IDS = {v.lower() for v in FEMALE_CHARACTER_VOICES} | {"ta-in-pallavineural"}
+_FEMALE_PRESENTER_KEYS = ("maya", "priya", "ananya")
+_MALE_PRESENTER_KEYS = ("arjun", "vikram", "kabir")
+_CLONE_VOICE_LABELS = {"cloned-reference-voice", "Reference Voice Clone (100% Match)"}
+
 def is_online() -> bool:
     """Check connectivity without relying on UDP port 53 (which many routers block)."""
     # Try connecting to standard HTTP/HTTPS endpoints
@@ -148,10 +154,37 @@ class TTSService:
             return None
         return None
 
+    @staticmethod
+    def is_male_voice(voice_id: Optional[str]) -> bool:
+        return (voice_id or "").strip().lower() in _ALL_MALE_VOICE_IDS
+
+    @staticmethod
+    def is_female_voice(voice_id: Optional[str]) -> bool:
+        return (voice_id or "").strip().lower() in _ALL_FEMALE_VOICE_IDS
+
+    @classmethod
+    def resolve_presenter_voice(
+        cls,
+        avatar_gender: Optional[str],
+        voice_id: Optional[str],
+        language: str = "en",
+    ) -> str:
+        """Ensures a presenter scene's voice matches the presenter avatar's gender unless custom audio is uploaded."""
+        v = (voice_id or "").strip()
+        if v.startswith("custom_voice:") or (v and os.path.exists(v)):
+            return v
+        gender = (avatar_gender or "").strip().lower()
+        is_ta = (language or "").strip().lower() in ("ta", "tamil", "bilingual", "ta-en", "tanglish") or v.lower().startswith("ta-")
+        if gender == "female" and (cls.is_male_voice(v) or not v):
+            return "ta-IN-PallaviNeural" if is_ta else "en-IN-NeerjaNeural"
+        if gender == "male" and (cls.is_female_voice(v) or v in _CLONE_VOICE_LABELS or not v):
+            return "ta-IN-ValluvarNeural" if is_ta else "en-IN-PrabhatNeural"
+        return v or ("ta-IN-PallaviNeural" if is_ta else "en-IN-NeerjaNeural")
+
     @classmethod
     async def _generate_edge_tts(cls, text: str, output_path: str, voice: str):
         communicate = edge_tts.Communicate(text, voice, rate="+0%", pitch="+0Hz")
-        await asyncio.wait_for(communicate.save(output_path), timeout=6.0)
+        await asyncio.wait_for(communicate.save(output_path), timeout=20.0)
 
     @classmethod
     def generate_speech(cls, text: str, output_path: str, voice: str = "cloned-reference-voice") -> str:
@@ -210,7 +243,10 @@ class TTSService:
                 if os.path.exists(output_path) and os.path.getsize(output_path) > 1000:
                     return output_path
             except Exception as e:
-                fallback_voice = "ta-IN-PallaviNeural" if has_tamil else "en-US-JennyNeural"
+                if cls.is_male_voice(voice):
+                    fallback_voice = "ta-IN-ValluvarNeural" if has_tamil else "en-US-GuyNeural"
+                else:
+                    fallback_voice = "ta-IN-PallaviNeural" if has_tamil else "en-US-JennyNeural"
                 if voice != fallback_voice:
                     try:
                         asyncio.run(cls._generate_edge_tts(clean_text, output_path, fallback_voice))
@@ -271,11 +307,26 @@ $synth.Dispose();
         if key in speaker_voice_map:
             return speaker_voice_map[key]
 
-        # Narrator / Host uses the project's default voice (fallback to Jenny/Christopher if cloned)
-        if any(w in key for w in ["narrator", "storyteller", "host", "maya", "presenter"]):
+        # Known named presenters must always keep their matching gender voice
+        if any(w in key for w in _FEMALE_PRESENTER_KEYS):
+            resolved = cls.resolve_presenter_voice("female", default_voice)
+            if resolved in _CLONE_VOICE_LABELS or resolved.startswith("custom_voice:"):
+                resolved = "en-IN-NeerjaNeural"
+            speaker_voice_map[key] = resolved
+            return resolved
+
+        if any(w in key for w in _MALE_PRESENTER_KEYS):
+            resolved = cls.resolve_presenter_voice("male", default_voice)
+            if resolved in _CLONE_VOICE_LABELS or resolved.startswith("custom_voice:"):
+                resolved = "en-IN-PrabhatNeural"
+            speaker_voice_map[key] = resolved
+            return resolved
+
+        # Narrator / Host uses the project's default voice (fallback to Jenny if cloned)
+        if any(w in key for w in ["narrator", "storyteller", "host", "presenter"]):
             resolved = default_voice
-            if resolved in ["cloned-reference-voice", "Reference Voice Clone (100% Match)"] or resolved.startswith("custom_voice:"):
-                resolved = "en-IN-NeerjaNeural" if "maya" in key else "en-US-JennyNeural"
+            if resolved in _CLONE_VOICE_LABELS or resolved.startswith("custom_voice:"):
+                resolved = "en-US-JennyNeural"
             speaker_voice_map[key] = resolved
             return resolved
 

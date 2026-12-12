@@ -137,6 +137,20 @@ class VideoAgent:
             except Exception as e:
                 print(f"[VideoAgent] Magic Hour animation notice on scene {scene_index + 1}: {e}")
 
+        # Fal AI (MiniMax Image-to-Video)
+        if not animation_clip and image_path and motion_prompt and video_providers_service.is_fal_configured():
+            try:
+                fal_clip = video_providers_service.try_fal_img2video(
+                    image_path=image_path,
+                    motion_prompt=motion_prompt,
+                    duration_sec=int(dur)
+                )
+                if fal_clip and os.path.exists(fal_clip):
+                    animation_clip = fal_clip
+                    method_used = "fal_minimax_video_animation"
+            except Exception as e:
+                print(f"[VideoAgent] Fal AI animation notice on scene {scene_index + 1}: {e}")
+
         # 7. Try Replicate LTX-Video if configured
         if not animation_clip and image_path and motion_prompt and replicate_service.is_configured():
             try:

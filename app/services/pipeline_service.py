@@ -11,6 +11,7 @@ from app.agents import (
     video_agent
 )
 from app.services.video_service import video_service
+from app.services.tts_service import tts_service
 
 # In-memory Job registry
 JOBS: Dict[str, Dict[str, Any]] = {}
@@ -51,6 +52,8 @@ class PipelineService:
             music_track = custom_data.get("background_music", "inspiring_educational")
             subtitle_font = custom_data.get("subtitle_font", "Arial")
             subtitle_style = custom_data.get("subtitle_style", "clean_white")
+            selected_avatar = custom_data.get("selected_avatar") or {}
+            project_lang = custom_data.get("language") or "en"
 
             # Get user storyboard scenes
             scenes = custom_data.get("scenes") or custom_data.get("demonstration_scenes") or []
@@ -76,7 +79,14 @@ class PipelineService:
                 raw_img = scene.get("image_path") or scene.get("preview_url") or ""
                 motion_prompt = scene.get("motion_prompt") or ""
                 motion_style = scene.get("motion_style") or "none"
-                scene_voice = (scene.get("voice") or "").strip() or voice
+                explicit_scene_voice = (scene.get("voice") or "").strip()
+                scene_voice = explicit_scene_voice or voice
+                if not explicit_scene_voice and scene.get("is_avatar") and selected_avatar.get("gender"):
+                    scene_voice = tts_service.resolve_presenter_voice(
+                        selected_avatar.get("gender"),
+                        scene_voice,
+                        language=project_lang,
+                    )
 
                 progress_val = 15 + int((idx / total_scenes) * 70)
                 job["progress_pct"] = progress_val
